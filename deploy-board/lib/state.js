@@ -1,11 +1,21 @@
-const { exec, execJson } = require('./exec');
+const { exec } = require('./exec');
+const host = require('./host');
 const { summarizeChecks, summarizeReviews, mergeBlockers } = require('./gates');
 const { layoutGraph, placementState } = require('./topology');
 const { createTicketResolver, uniqueTickets } = require('./jira');
 const { summarizeRuns } = require('./deploy');
+const jiraFlow = require('./jira-flow');
 const config = require('../config.json');
 
-const resolveTicket = createTicketResolver(config.jira);
+// Rebuilt on every refresh so simulated JIRA summaries are picked up
+let resolveTicket = createTicketResolver(config.jira);
+function refreshTicketResolver() {
+  if (!host.jira) return;
+  resolveTicket = createTicketResolver({
+    ...config.jira,
+    tickets: { ...(config.jira?.tickets || {}), ...host.jira.summaries() },
+  });
+}
 
 const ENVS = config.environments;
 const MAIN = config.mainBranch;
@@ -14,10 +24,6 @@ const GRAPH_LIMIT = 200; // commits shown in the tree
 const HISTORY_PER_ENV = 15; // first-parent entries read per environment
 const REACH_LIMIT = 5000; // commits scanned when working out which env holds a commit
 
-const PR_FIELDS = [
-  'number', 'title', 'headRefName', 'baseRefName', 'author', 'isDraft', 'reviews',
-  'statusCheckRollup', 'url', 'updatedAt', 'mergeStateStatus', 'reviewDecision',
-].join(',');
 
 let cache = null;
 let cachedAt = 0;
@@ -127,9 +133,7 @@ async function loadDeployRuns(workflows) {
   let error = null;
   for (const workflow of workflows) {
     try {
-      const got = await execJson('gh', ['run', 'list', '--workflow', workflow,
-        '--limit', String(config.deployRunLimit || 30),
-        '--json', 'databaseId,status,conclusion,headBranch,createdAt,url,displayTitle']);
+      const got = await host.listRuns(workflow, config.deployRunLimit || 30);
       runs.push(...got);
     } catch (err) {
       error = err.message;
@@ -185,15 +189,78 @@ async function envHistory(env) {
   });
 }
 
+// Simulated JIRA: every ticket with its workflow status, until its branch is on the first lane
+async function simJiraBox(firstEnv, branches) {
+  const byName = new Map(branches.map((b) => [b.name, b]));
+  const tickets = (await host.jira.list())
+    .map((t) => {
+      const b = t.branch ? byName.get(t.branch) : null;
+      const onLane = b?.placement[firstEnv.id].state === 'on';
+      const ahead = b ? b.ahead : null;
+      const step = jiraFlow.nextStep(t);
+      return {
+        key: t.key,
+        type: t.type,
+        summary: t.summary,
+        status: t.status,
+        statusLabel: jiraFlow.label(t.status),
+        branch: t.branch,
+        ahead,
+        pr: b?.pr || null,
+        onLane,
+        updatedAt: t.updatedAt,
+        next: step ? { ...step, blockers: jiraFlow.transitionBlockers(t, step.to, { ahead }) } : null,
+        ticket: resolveTicket({ branch: t.branch, texts: [t.key] }),
+      };
+    })
+    .filter((t) => !t.onLane)
+    .sort((a, b) => jiraFlow.ORDER.indexOf(b.status) - jiraFlow.ORDER.indexOf(a.status));
+  const byStatus = Object.fromEntries(jiraFlow.STATUSES.map((s) => [s.id, tickets.filter((t) => t.status === s.id).length]));
+  return {
+    mode: 'workflow',
+    lane: { id: firstEnv.id, branch: firstEnv.branch },
+    statuses: jiraFlow.STATUSES,
+    types: jiraFlow.TYPES,
+    byStatus,
+    count: tickets.length,
+    withPr: tickets.filter((t) => t.pr).length,
+    tickets,
+  };
+}
+
+// Real GitHub without a JIRA connection: tickets read from branch names
+function branchJiraBox(firstEnv, branches) {
+  const tickets = branches
+    .filter((b) => b.placement[firstEnv.id].state !== 'on')
+    .map((b) => ({
+      branch: b.name,
+      ticket: b.ticket,
+      ahead: b.ahead,
+      partial: b.placement[firstEnv.id].state === 'partial',
+      missing: b.placement[firstEnv.id].missing,
+      stage: b.pr ? 'pr' : 'branch',
+      pr: b.pr,
+    }))
+    .sort((a, b) => (a.stage === b.stage ? 0 : a.stage === 'pr' ? -1 : 1));
+  return {
+    mode: 'branches',
+    lane: { id: firstEnv.id, branch: firstEnv.branch },
+    count: tickets.length,
+    withPr: tickets.filter((t) => t.stage === 'pr').length,
+    tickets,
+  };
+}
+
 async function buildState() {
   const started = Date.now();
+  refreshTicketResolver();
   await git(['fetch', '--prune', 'origin']);
 
   const deployWorkflows = [...new Set(ENVS.map((e) => e.deploy?.workflow).filter(Boolean))];
   const [remote, openPrs, repoInfo, deployRuns] = await Promise.all([
     listRemoteBranches(),
-    execJson('gh', ['pr', 'list', '--state', 'open', '--limit', '100', '--json', PR_FIELDS]),
-    execJson('gh', ['repo', 'view', '--json', 'nameWithOwner,url']),
+    host.listOpenPrs(),
+    host.repoInfo(),
     loadDeployRuns(deployWorkflows),
   ]);
 
@@ -285,26 +352,11 @@ async function buildState() {
     });
   }
 
-  // Tickets in flight that are not yet fully on the first lane: the JIRA box before tst
+  // The JIRA box before the first lane: tickets not yet fully on it
   const firstEnv = ENVS[0];
-  const jiraTickets = branches
-    .filter((b) => b.placement[firstEnv.id].state !== 'on')
-    .map((b) => ({
-      branch: b.name,
-      ticket: b.ticket,
-      ahead: b.ahead,
-      partial: b.placement[firstEnv.id].state === 'partial',
-      missing: b.placement[firstEnv.id].missing,
-      stage: b.pr ? 'pr' : 'branch',
-      pr: b.pr,
-    }))
-    .sort((a, b) => (a.stage === b.stage ? 0 : a.stage === 'pr' ? -1 : 1));
-  const jiraBox = {
-    lane: { id: firstEnv.id, branch: firstEnv.branch },
-    count: jiraTickets.length,
-    withPr: jiraTickets.filter((t) => t.stage === 'pr').length,
-    tickets: jiraTickets,
-  };
+  const jiraBox = host.jira
+    ? await simJiraBox(firstEnv, branches)
+    : branchJiraBox(firstEnv, branches);
 
   // A merge's second parent is the tip of the branch it brought in: that branch's ticket.
   // A promotion carries every branch reachable from its second parent but not its first.
@@ -334,6 +386,7 @@ async function buildState() {
   const waitingForLast = environments[environments.length - 2]?.pendingPromotion?.changes || 0;
 
   return {
+    mode: host.name,
     repo: repoInfo.nameWithOwner,
     repoUrl: repoInfo.url,
     generatedAt: new Date().toISOString(),
@@ -344,7 +397,10 @@ async function buildState() {
       openPrs: pullRequests.length,
       mergeable: pullRequests.filter((p) => p.canMerge).length,
       graphCommits: graph.commits.length,
-      ticketsInFlight: inFlight.length,
+      ticketsInFlight: new Set([
+        ...inFlight.map((t) => t.key),
+        ...(jiraBox.mode === 'workflow' ? jiraBox.tickets.map((t) => t.key) : []),
+      ]).size,
       ticketsLive: live.length,
       jiraInFlight: jiraBox.count,
       waitingForLast,

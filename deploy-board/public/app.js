@@ -125,6 +125,9 @@
 
   // ---------- actions ----------
   const approve = (pr) => act(() => api(`/api/prs/${pr.number}/approve`, {}));
+  const advance = (key, to) => act(() => api(`/api/jira/tickets/${encodeURIComponent(key)}/advance`, { to }));
+  const openPr = (head, title) => act(() => api('/api/prs', { head, title }));
+  const raiseTicket = (type, summary) => act(() => api('/api/jira/tickets', { type, summary }));
 
   const merge = async (pr) => {
     const target = state.config.environments.find((e) => e.branch === pr.base);
@@ -278,10 +281,62 @@
   // ---------- JIRA box: tickets in flight, before the first lane ----------
   function jiraCard() {
     const box = state.jiraBox;
+    const body = box.mode === 'workflow' ? jiraWorkflow(box) : jiraFromBranches(box);
+    return `<article class="env jira-card" style="--env-color: var(--muted)" aria-label="JIRA tickets before ${esc(box.lane.branch)}">
+        <div class="env-top">
+          <div class="env-name"><strong>JIRA</strong></div>
+          <span class="env-tag">Before ${esc(box.lane.branch)}</span>
+        </div>
+        ${body}
+      </article>`;
+  }
+
+  // Simulation: the full JIRA workflow, one next-step button per ticket
+  function jiraWorkflow(box) {
+    const strip = box.statuses.map((st) => `<div class="jira-count ${box.byStatus[st.id] ? 'has' : ''}" title="${esc(st.label)}">
+        <b>${box.byStatus[st.id]}</b><span>${esc(st.short)}</span></div>`).join('');
+    const raise = `<form class="jira-raise" autocomplete="off">
+        <select name="type" aria-label="Ticket type">${box.types.map((t) => `<option value="${esc(t)}">${esc(capitalize(t))}</option>`).join('')}</select>
+        <input name="summary" placeholder="Raise a ticket: summary" maxlength="120" aria-label="Ticket summary" required>
+        <button class="btn primary sm" type="submit">Raise</button>
+      </form>`;
     const rows = box.tickets.map((t) => {
+      const step = t.next
+        ? `<button class="btn sm ${t.next.to === 'pr_open' ? 'primary' : 'ghost'}" data-advance="${esc(t.key)}" data-to="${esc(t.next.to)}"
+             ${t.next.blockers.length ? `disabled title="${esc(t.next.blockers[0])}"` : ''}>${esc(t.next.action)}</button>`
+        : t.pr
+          ? `<a class="chip ok" href="${esc(t.pr.url)}">PR #${t.pr.number} → ${esc(box.lane.branch)}</a>`
+          : '';
+      const detail = [
+        t.branch ? `<span class="ref" title="${esc(t.branch)}">${esc(t.branch)}</span>` : '',
+        t.ahead !== null && t.ahead !== undefined ? `<span class="small muted">+${plural(t.ahead, 'commit')}</span>` : '',
+      ].join('');
+      return `<li class="jira-row status-${esc(t.status)}">
+          <div class="jira-main">
+            <span class="type-tag ${esc(t.type)}">${esc(t.type)}</span>
+            ${ticketChip(t.ticket || { key: t.key, summary: t.summary, source: 'text' }, { summary: true })}
+          </div>
+          <div class="jira-sub">
+            <span class="status-tag">${esc(t.statusLabel)}</span>
+            ${step}
+          </div>
+          ${detail ? `<div class="jira-sub">${detail}</div>` : ''}
+        </li>`;
+    }).join('');
+    return `<div class="jira-strip">${strip}</div>
+      ${raise}
+      ${box.count
+        ? `<ul class="jira-list">${rows}</ul>`
+        : `<div class="empty small">No tickets in flight. Raise one above.</div>`}`;
+  }
+
+  // Real GitHub: tickets read from branch names, with a button to open the PR into the first lane
+  function jiraFromBranches(box) {
+    const rows = box.tickets.map((t) => {
+      const title = t.ticket ? `${t.ticket.key}: ${t.ticket.summary || t.branch}` : t.branch;
       const stage = t.stage === 'pr'
         ? `<a class="chip ok" href="${esc(t.pr.url)}" target="_blank" rel="noopener">PR #${t.pr.number} open</a>`
-        : `<a class="chip" href="${esc(state.repoUrl)}/compare/${esc(box.lane.branch)}...${esc(t.branch)}?expand=1" target="_blank" rel="noopener">Open PR</a>`;
+        : `<button class="btn primary sm" data-open-pr="${esc(t.branch)}" data-title="${esc(title)}">Open PR</button>`;
       const progress = t.partial ? `${t.missing} of ${t.ahead} not on ${esc(box.lane.branch)}` : `+${plural(t.ahead, 'commit')}`;
       return `<li class="jira-row">
           <div class="jira-main">
@@ -295,19 +350,13 @@
         </li>`;
     }).join('');
     const prs = box.withPr;
-    return `<article class="env jira-card" style="--env-color: var(--muted)" aria-label="JIRA tickets before ${esc(box.lane.branch)}">
-        <div class="env-top">
-          <div class="env-name"><strong>JIRA</strong></div>
-          <span class="env-tag">Before ${esc(box.lane.branch)}</span>
-        </div>
-        <div class="env-stats">
+    return `<div class="env-stats">
           <div class="stat"><div class="label">In flight</div><div class="value">${box.count}</div><div class="small muted">not on ${esc(box.lane.branch)}</div></div>
           <div class="stat"><div class="label">With a PR</div><div class="value">${prs}</div><div class="small muted">${box.count - prs} without</div></div>
         </div>
         ${box.count
           ? `<ul class="jira-list">${rows}</ul>`
-          : `<div class="empty small">Nothing in flight. A ticket appears here once its branch exists.</div>`}
-      </article>`;
+          : `<div class="empty small">Nothing in flight. A ticket appears here once its branch exists.</div>`}`;
   }
 
   function promoBlock(env, p) {
@@ -374,7 +423,7 @@
         ? `<div class="blockers">${pr.blockers.map((b) => `<span class="chip warn">${esc(b)}</span>`).join('')}</div>`
         : '';
       return `
-        <article class="pr ${pr.canMerge ? 'ready' : 'blocked'} ${pr.kind}">
+        <article class="pr ${pr.canMerge ? 'ready' : 'blocked'} ${pr.kind}" id="pr-${pr.number}">
           <div style="min-width:0">
             <div class="pr-top">${pr.ticket ? ticketChip(pr.ticket, { summary: true }) : ''}${pr.kind === 'promotion' ? '<span class="chip info">Promotion</span>' : ''}</div>
             <div class="pr-title"><a href="${esc(pr.url)}" target="_blank" rel="noopener">#${pr.number} ${esc(pr.title)}</a></div>
@@ -581,7 +630,8 @@
     const placeholder = state.counts.placeholderTickets
       ? `<span class="sep">·</span><span title="Ticket keys come from config.jira.branchTickets">${state.counts.placeholderTickets} placeholder tickets</span>`
       : '';
-    $('#repo').innerHTML = `<a href="${esc(state.repoUrl)}" target="_blank" rel="noopener">${esc(state.repo)}</a>`
+    $('#repo').innerHTML = (state.mode === 'sim' ? '<span class="sim-badge" title="Local simulation: PRs, reviews, CI and deploys are simulated; git is real">Simulation</span>' : '')
+      + `<a href="${esc(state.repoUrl)}" target="_blank" rel="noopener">${esc(state.repo)}</a>`
       + `<span class="sep">·</span>${esc(state.config.requiredApprovals)} approval per gate`
       + placeholder;
     $('#updated').textContent = `Updated ${new Date(state.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · ${state.durationMs} ms`;
@@ -601,6 +651,8 @@
     if (t.dataset.merge) return merge(state.pullRequests.find((p) => p.number === Number(t.dataset.merge)));
     if (t.dataset.promote) return promote(t.dataset.promote);
     if (t.dataset.deploy) return deploy(t.dataset.deploy);
+    if (t.dataset.advance) return advance(t.dataset.advance, t.dataset.to);
+    if (t.dataset.openPr) return openPr(t.dataset.openPr, t.dataset.title);
     if (t.dataset.focus) return focusBranchInTree(t.dataset.focus);
     if ('treeToggle' in t.dataset) { treeExpanded = !treeExpanded; renderTree(); }
   });
@@ -631,6 +683,14 @@
   }));
 
   $('#refresh').addEventListener('click', () => load({ fresh: true }));
+  document.addEventListener('submit', (e) => {
+    const form = e.target.closest('.jira-raise');
+    if (!form) return;
+    e.preventDefault();
+    const summary = form.summary.value.trim();
+    if (!summary) { form.summary.focus(); return; }
+    raiseTicket(form.type.value, summary);
+  });
 
   // Keyboard: R refreshes, / jumps to the branch filter, Esc leaves it
   document.addEventListener('keydown', (e) => {
@@ -645,7 +705,9 @@
   });
   $('#branch-filter').addEventListener('input', (e) => { branchFilter = e.target.value; if (state) renderBranches(); });
 
+  let lastLoad = 0;
   async function load({ fresh = false } = {}) {
+    lastLoad = Date.now();
     document.body.classList.add('refreshing');
     try {
       state = await api(`/api/state${fresh ? '?fresh=1' : ''}`);
@@ -658,5 +720,14 @@
   }
 
   load();
-  setInterval(() => { if (!busy && $('#dialog').hidden) load(); }, REFRESH_MS);
+  // Poll faster in simulation, where CI and deploys finish in seconds. Never redraw
+  // while someone is typing a ticket in the raise form.
+  const SIM_REFRESH_MS = 4000;
+  setInterval(() => {
+    if (busy || !$('#dialog').hidden) return;
+    const form = document.querySelector('.jira-raise');
+    if (form && (form.contains(document.activeElement) || form.summary.value)) return;
+    const every = state?.mode === 'sim' ? SIM_REFRESH_MS : REFRESH_MS;
+    if (Date.now() - lastLoad >= every) load();
+  }, 1000);
 })();

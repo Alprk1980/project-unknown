@@ -47,6 +47,28 @@ approvals, merges, promotions and deploys apply to that repo, not this one. The
 deploy workflow must exist on the sandbox's `main`, and its environment branches
 (`tst`, `uat`, `prd`) must exist too.
 
+### Simulation mode: walk the whole workflow locally
+
+```sh
+npm run sim          # set up once, then start the board in simulation mode
+npm run sim:reset    # throw the simulation away and start again
+```
+
+Nothing touches GitHub. Git is real: a bare "origin" and a working clone live in
+`deploy-board/.sim/` (git-ignored), so branches, merges and promotions are genuine
+commits. Everything else is simulated, in a JSON file inside that clone's `.git`:
+
+- **JIRA:** tickets follow Raised → Change approved → In work → Ready to deploy →
+  Push to Test. Each ticket shows one next-step button, and steps can't be skipped.
+  "Start work" creates the ticket's branch with a commit. "Mark ready" needs commits on
+  the branch. "Push to Test" opens the PR into `tst`.
+- **Reviews:** Approve approves as `sim-reviewer`, so the one-approval gate can be met.
+- **CI:** each PR gets a `ci/sim` check that runs for 6 seconds, then passes.
+- **Deploys:** a run is queued, runs, and succeeds over about 12 seconds.
+
+The page refreshes every 4 seconds in this mode. `test/sim-flow.test.js` walks one
+ticket from Raised to production through every gate, in code.
+
 ## Access token
 
 The board can approve and merge as you, so every page and API call needs a token.

@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { getState } = require('./lib/state');
-const { approve, merge, promote, deploy, ActionError } = require('./lib/actions');
+const { approve, merge, promote, deploy, openPr, jiraRaise, jiraAdvance, ActionError } = require('./lib/actions');
 const config = require('./config.json');
 
 const crypto = require('crypto');
@@ -65,6 +65,10 @@ async function handleApi(req, res, url) {
     if (url.pathname === '/api/promote') return send(res, 200, await promote(body));
     const deployMatch = url.pathname.match(/^\/api\/envs\/([a-z0-9-]+)\/deploy$/);
     if (deployMatch) return send(res, 200, await deploy(deployMatch[1], body));
+    if (url.pathname === '/api/prs') return send(res, 200, await openPr(body));
+    if (url.pathname === '/api/jira/tickets') return send(res, 200, await jiraRaise(body));
+    const advanceMatch = url.pathname.match(/^\/api\/jira\/tickets\/([A-Z][A-Z0-9]+-\d+)\/advance$/);
+    if (advanceMatch) return send(res, 200, await jiraAdvance(advanceMatch[1], body));
   }
   return send(res, 404, { error: 'Not found' });
 }
