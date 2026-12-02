@@ -220,8 +220,12 @@
   // ---------- pipeline ----------
   function renderPipeline() {
     const envs = state.environments;
-    $('#pipeline-sub').textContent = `One gate at a time · ${envs.map((e) => e.branch).join(' → ')}`;
-    const parts = [];
+    $('#pipeline-sub').textContent = `One gate at a time · JIRA → ${envs.map((e) => e.branch).join(' → ')}`;
+    const parts = [jiraCard()];
+    parts.push(`<div class="flow ${state.jiraBox.count ? 'live' : ''}" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+          ${state.jiraBox.count ? `<span class="flow-count">${state.jiraBox.count}</span>` : ''}
+        </div>`);
     envs.forEach((env, i) => {
       parts.push(envCard(env));
       if (i < envs.length - 1) {
@@ -266,39 +270,46 @@
             <div class="small muted">${plural(env.branchesHere, 'branch', 'branches')}${env.partialHere ? ` · ${env.partialHere} partly` : ''}</div></div>
         </div>
         ${tickets}
-        ${waitingBlock(env)}
         <div class="small muted mono">${plural(env.aheadOfMain, 'commit')} ahead of ${esc(state.config.mainBranch)}</div>
         ${deployBlock(env)}
         <div class="env-foot">${promoBlock(env, p)}</div>
       </article>`;
   }
 
-  // Branches still waiting to enter the first lane, with a link to open each PR
-  function waitingBlock(env) {
-    if (!env.waiting) return '';
-    const n = env.waiting.length;
-    const rows = env.waiting.map((b) => {
-      const pr = b.pr
-        ? `<a class="chip ok" href="${esc(b.pr.url)}" target="_blank" rel="noopener">PR #${b.pr.number}</a>`
-        : `<a class="chip" href="${esc(state.repoUrl)}/compare/${esc(env.branch)}...${esc(b.name)}?expand=1" target="_blank" rel="noopener">Open PR</a>`;
-      return `<li class="waiting-row">
-          <div class="waiting-main">
-            ${b.ticket ? ticketChip(b.ticket) : ''}
-            <span class="ref" title="${esc(b.name)}">${esc(b.name)}</span>
+  // ---------- JIRA box: tickets in flight, before the first lane ----------
+  function jiraCard() {
+    const box = state.jiraBox;
+    const rows = box.tickets.map((t) => {
+      const stage = t.stage === 'pr'
+        ? `<a class="chip ok" href="${esc(t.pr.url)}" target="_blank" rel="noopener">PR #${t.pr.number} open</a>`
+        : `<a class="chip" href="${esc(state.repoUrl)}/compare/${esc(box.lane.branch)}...${esc(t.branch)}?expand=1" target="_blank" rel="noopener">Open PR</a>`;
+      const progress = t.partial ? `${t.missing} of ${t.ahead} not on ${esc(box.lane.branch)}` : `+${t.ahead} commits`;
+      return `<li class="jira-row">
+          <div class="jira-main">
+            ${t.ticket ? ticketChip(t.ticket, { summary: true }) : '<span class="muted small">No ticket key</span>'}
           </div>
-          <div class="waiting-meta">
-            <span class="small muted">${b.partial ? `${b.missing} of ${b.ahead} not on ${esc(env.branch)}` : `+${b.ahead} commits`}</span>
-            ${pr}
+          <div class="jira-sub">
+            <span class="ref" title="${esc(t.branch)}">${esc(t.branch)}</span>
+            <span class="small muted">${progress}</span>
           </div>
+          <div class="jira-stage">${stage}</div>
         </li>`;
     }).join('');
-    return `<section class="waiting" aria-label="Waiting for ${esc(env.branch)}">
-        <div class="waiting-head">
-          <span class="label muted">Waiting for ${esc(env.branch)}</span>
-          <span class="waiting-count">${n}</span>
+    const prs = box.withPr;
+    return `<article class="env jira-card" style="--env-color: var(--muted)" aria-label="JIRA tickets before ${esc(box.lane.branch)}">
+        <div class="env-top">
+          <div class="env-name"><strong>JIRA</strong></div>
+          <span class="env-tag">Before ${esc(box.lane.branch)}</span>
         </div>
-        ${n ? `<ul class="waiting-list">${rows}</ul>` : `<div class="small muted">Nothing waiting. Every branch is on ${esc(env.branch)}.</div>`}
-      </section>`;
+        <div class="small muted">Tickets in flight that are not yet on ${esc(box.lane.branch)}.</div>
+        <div class="env-stats">
+          <div class="stat"><div class="label">In flight</div><div class="value">${box.count}</div><div class="small muted">${plural(box.count, 'ticket')}</div></div>
+          <div class="stat"><div class="label">With a PR</div><div class="value">${prs}</div><div class="small muted">${box.count - prs} branch only</div></div>
+        </div>
+        ${box.count
+          ? `<ul class="jira-list">${rows}</ul>`
+          : `<div class="empty small">Nothing in flight. A ticket appears here once its branch exists.</div>`}
+      </article>`;
   }
 
   function promoBlock(env, p) {
