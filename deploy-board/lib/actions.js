@@ -1,0 +1,71 @@
+const { exec, execJson } = require('./exec');
+const { shapePr, invalidate, ENVS, config } = require('./state');
+
+const PR_FIELDS = [
+  'number', 'title', 'headRefName', 'baseRefName', 'author', 'isDraft', 'reviews',
+  'statusCheckRollup', 'url', 'updatedAt', 'mergeStateStatus', 'reviewDecision',
+].join(',');
+
+class ActionError extends Error {
+  constructor(status, message, details) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+async function loadPr(number) {
+  const n = Number(number);
+  if (!Number.isInteger(n) || n <= 0) throw new ActionError(400, 'Invalid PR number');
+  const raw = await execJson('gh', ['pr', 'view', String(n), '--json', PR_FIELDS]);
+  return shapePr(raw);
+}
+
+async function approve(number) {
+  const pr = await loadPr(number);
+  if (pr.isDraft) throw new ActionError(409, 'Draft PRs cannot be approved yet');
+  await exec('gh', ['pr', 'review', String(pr.number), '--approve', '--body', 'Approved via deploy board']);
+  invalidate();
+  return { ok: true, message: `Approved #${pr.number}` };
+}
+
+async function merge(number, { confirm } = {}) {
+  const pr = await loadPr(number);
+  const target = ENVS.find((e) => e.branch === pr.base);
+
+  if (target?.confirmMerge && confirm !== pr.base) {
+    throw new ActionError(400, `Type "${pr.base}" to confirm merging into ${pr.base}`);
+  }
+  if (!pr.canMerge) {
+    throw new ActionError(409, `Not mergeable yet: ${pr.blockers.join(', ')}`, { blockers: pr.blockers });
+  }
+
+  await exec('gh', ['pr', 'merge', String(pr.number), `--${config.mergeMethod}`]);
+  invalidate();
+  return { ok: true, message: `Merged #${pr.number} into ${pr.base}` };
+}
+
+async function promote({ from, to }) {
+  const fromIdx = ENVS.findIndex((e) => e.branch === from);
+  const toIdx = ENVS.findIndex((e) => e.branch === to);
+  if (fromIdx < 0 || toIdx < 0 || toIdx !== fromIdx + 1) {
+    throw new ActionError(400, `Promotion must move one step along the chain (${ENVS.map((e) => e.branch).join(' → ')})`);
+  }
+
+  const open = await execJson('gh', ['pr', 'list', '--state', 'open', '--head', from, '--base', to,
+    '--json', 'number,url']);
+  if (open.length) {
+    throw new ActionError(409, `A promotion PR already exists: #${open[0].number}`, { url: open[0].url });
+  }
+
+  const count = parseInt((await exec('git', ['rev-list', '--count', `origin/${to}..origin/${from}`])).trim(), 10);
+  if (!count) throw new ActionError(409, `${to} already contains everything in ${from}`);
+
+  const title = `Promote ${from} → ${to}`;
+  const body = `Promotes ${count} commit${count === 1 ? '' : 's'} from \`${from}\` to \`${to}\`.\n\nCreated via deploy board.`;
+  const url = (await exec('gh', ['pr', 'create', '--base', to, '--head', from, '--title', title, '--body', body])).trim();
+  invalidate();
+  return { ok: true, message: `Opened ${title} (${count} commit${count === 1 ? '' : 's'})`, url };
+}
+
+module.exports = { approve, merge, promote, ActionError };

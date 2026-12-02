@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deploy board</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Deploy board</h1>
+        <p id="repo" class="muted">Loading…</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="updated" class="muted small"></span>
+      <button id="refresh" class="btn ghost" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card-section" aria-labelledby="pipeline-title">
+      <div class="section-head">
+        <h2 id="pipeline-title">Pipeline</h2>
+        <span class="muted small">Promote one step at a time: tst → uat → prd</span>
+      </div>
+      <div id="pipeline" class="pipeline"><div class="skeleton tall"></div></div>
+    </section>
+
+    <section class="card-section" aria-labelledby="prs-title">
+      <div class="section-head">
+        <h2 id="prs-title">Pull requests</h2>
+        <span id="prs-count" class="muted small"></span>
+      </div>
+      <div id="prs" class="pr-list"><div class="skeleton"></div></div>
+    </section>
+
+    <section class="card-section" aria-labelledby="branches-title">
+      <div class="section-head">
+        <h2 id="branches-title">Branches</h2>
+        <span id="branches-count" class="muted small"></span>
+      </div>
+      <div class="table-wrap">
+        <table id="branches" class="matrix">
+          <thead>
+            <tr>
+              <th>Branch</th>
+              <th>vs main</th>
+              <th class="center">tst</th>
+              <th class="center">uat</th>
+              <th class="center">prd</th>
+              <th>Open PR</th>
+              <th>Last commit</th>
+            </tr>
+          </thead>
+          <tbody><tr><td colspan="7"><div class="skeleton"></div></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card-section" aria-labelledby="activity-title">
+      <div class="section-head">
+        <h2 id="activity-title">Recent merges</h2>
+        <span id="activity-count" class="muted small"></span>
+      </div>
+      <ol id="activity" class="timeline"><li class="skeleton"></li></ol>
+    </section>
+  </main>
+
+  <div id="dialog" class="dialog" hidden>
+    <form id="dialog-form" class="dialog-card" method="dialog">
+      <h3 id="dialog-title"></h3>
+      <p id="dialog-body" class="muted"></p>
+      <label id="dialog-input-wrap" hidden>
+        <span id="dialog-input-label" class="small"></span>
+        <input id="dialog-input" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="dialog-cancel">Cancel</button>
+        <button type="submit" class="btn" id="dialog-ok">Confirm</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
