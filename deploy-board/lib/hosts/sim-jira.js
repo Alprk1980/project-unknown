@@ -2,7 +2,8 @@
 // "Start work" creates a real branch with a commit, standing in for a developer's work.
 const fs = require('fs');
 const path = require('path');
-const { exec, REPO_ROOT } = require('../exec');
+const { repoRoot } = require('../exec');
+const { git, commitOnto } = require('../git');
 const { load, save, now } = require('./sim-store');
 const { branchName, validateNew } = require('../jira-flow');
 
@@ -23,14 +24,13 @@ function record(ticket, status, by = 'you') {
 // One commit on a new branch from main, pushed to the local origin
 async function createWorkBranch(ticket, mainBranch) {
   const branch = branchName(ticket);
-  await exec('git', ['fetch', '-q', 'origin']);
-  await exec('git', ['checkout', '-q', '--detach', `origin/${mainBranch}`]);
-  const dir = path.join(REPO_ROOT, 'work');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${ticket.key}.md`), `# ${ticket.key}\n\n${ticket.summary}\n`);
-  await exec('git', ['add', path.join('work', `${ticket.key}.md`)]);
-  await exec('git', ['commit', '-q', '-m', `${ticket.key}: ${ticket.summary}`]);
-  await exec('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`]);
+  const file = path.join('work', `${ticket.key}.md`);
+  await commitOnto(mainBranch, branch, async () => {
+    fs.mkdirSync(path.join(repoRoot(), 'work'), { recursive: true });
+    fs.writeFileSync(path.join(repoRoot(), file), `# ${ticket.key}\n\n${ticket.summary}\n`);
+    await git(['add', file]);
+    await git(['commit', '-q', '-m', `${ticket.key}: ${ticket.summary}`]);
+  });
   return branch;
 }
 

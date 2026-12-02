@@ -4,40 +4,38 @@
   "mergeMethod": "merge",
   "port": 4680,
   "environments": [
-    { "id": "tst", "name": "Test", "branch": "tst", "deploy": { "workflow": "deploy.yml" } },
-    { "id": "uat", "name": "UAT", "branch": "uat", "deploy": { "workflow": "deploy.yml" } },
-    { "id": "prd", "name": "Production", "branch": "prd", "confirmMerge": true, "confirmDeploy": true, "deploy": { "workflow": "deploy.yml" } }
+    {
+      "id": "tst",
+      "name": "Test",
+      "branch": "tst",
+      "deploy": {
+        "workflow": "deploy.yml"
+      }
+    },
+    {
+      "id": "uat",
+      "name": "UAT",
+      "branch": "uat",
+      "deploy": {
+        "workflow": "deploy.yml"
+      }
+    },
+    {
+      "id": "prd",
+      "name": "Production",
+      "branch": "prd",
+      "confirmMerge": true,
+      "confirmDeploy": true,
+      "deploy": {
+        "workflow": "deploy.yml"
+      }
+    }
   ],
   "deployRunLimit": 30,
   "jira": {
     "baseUrl": null,
     "keyPattern": "[A-Z][A-Z0-9]+-\\d+",
-    "_placeholders": "branchTickets and tickets below are MADE-UP demo data. Replace with real keys, or name branches like feature/DEP-123-thing and delete these.",
-    "branchTickets": {
-      "smoke/deploy-board-flow": "DEP-100",
-      "demo/feature-01": "DEP-101",
-      "demo/feature-02": "DEP-102",
-      "demo/feature-03": "DEP-103",
-      "demo/feature-04": "DEP-104",
-      "demo/feature-05": "DEP-105",
-      "demo/feature-06": "DEP-106",
-      "demo/feature-07": "DEP-107",
-      "demo/feature-08": "DEP-108",
-      "demo/feature-09": "DEP-109",
-      "demo/feature-10": "DEP-110"
-    },
-    "tickets": {
-      "DEP-100": "Smoke test the deploy board",
-      "DEP-101": "Rate-limit customer logins",
-      "DEP-102": "Export orders to CSV",
-      "DEP-103": "Order export: date filters",
-      "DEP-104": "Invoice PDF footer update",
-      "DEP-105": "Nightly search index rebuild",
-      "DEP-106": "Search: highlight matched terms",
-      "DEP-107": "Fix timezone in audit log",
-      "DEP-108": "Payments retry policy",
-      "DEP-109": "Alert on repeated payment failures",
-      "DEP-110": "Upgrade Node runtime to 24"
-    }
+    "branchTickets": {},
+    "tickets": {}
   }
 }

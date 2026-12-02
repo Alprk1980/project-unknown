@@ -100,10 +100,10 @@ taken from, in order:
 
 Promotions list every ticket they carry, worked out from git ancestry.
 
-**The `DEP-1xx` keys and summaries in `config.json` are made up** for the demo branches.
-They are drawn with a dashed border so nobody mistakes them for real tickets. Once real
-branches carry real keys, delete `branchTickets` and `tickets`. Set `jira.baseUrl` (for
-example `https://yourco.atlassian.net/browse/`) to make the keys clickable.
+Keys from `jira.branchTickets` are treated as placeholders and drawn with a dashed border,
+so nobody mistakes them for real tickets. Set `jira.baseUrl` (for example
+`https://yourco.atlassian.net/browse/`) to make the keys clickable. In simulation mode
+the tickets and their summaries come from the simulated JIRA instead.
 
 ## Configure
 
@@ -116,9 +116,12 @@ example `https://yourco.atlassian.net/browse/`) to make the keys clickable.
 | `requiredApprovals`  | approvals (from people other than the author) before a merge     |
 | `mergeMethod`        | `merge`, `squash` or `rebase` for `gh pr merge`                   |
 | `confirmMerge`       | on an environment: the user must type the branch name to merge    |
+| `confirmDeploy`      | on an environment: the user must type the branch name to deploy   |
+| `deploy.workflow`    | on an environment: the GitHub Actions workflow its Deploy runs    |
+| `deployRunLimit`     | how many recent deploy runs to read per workflow                  |
 | `jira.baseUrl`       | ticket link prefix; `null` shows keys without links               |
 | `jira.keyPattern`    | regex for a ticket key (default `[A-Z][A-Z0-9]+-\d+`)             |
-| `jira.branchTickets` | branch → key fallback (placeholder data today)                    |
+| `jira.branchTickets` | branch → key fallback, shown as a placeholder                     |
 | `jira.tickets`       | key → summary shown next to the key                               |
 
 ## Rules the board enforces

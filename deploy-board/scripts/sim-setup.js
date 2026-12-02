@@ -6,8 +6,7 @@
 //   node scripts/sim-setup.js --reset    throw it away and start again
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
-
+const { git } = require('../lib/git');
 const config = require('../config.json');
 
 const DEFAULT_ROOT = path.join(__dirname, '..', '.sim');
@@ -18,26 +17,24 @@ const SEED = [
   { type: 'bug', summary: 'Login page crashes on empty password', to: 'raised' },
 ];
 
-function git(cwd, ...args) {
-  return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
-}
-
 // Git side only: origin, clone, lanes. Returns the working clone's path.
-function setupGit(root) {
+async function setupGit(root) {
   const origin = path.join(root, 'origin.git');
   const work = path.join(root, 'work');
+  const at = (cwd) => (...args) => git(args, { cwd });
   fs.mkdirSync(root, { recursive: true });
-  git(root, 'init', '-q', '--bare', '-b', config.mainBranch, origin);
-  git(root, 'clone', '-q', origin, work);
-  git(work, 'config', 'user.name', 'Deploy Board Sim');
-  git(work, 'config', 'user.email', 'sim@deploy-board.invalid');
-  git(work, 'checkout', '-q', '-b', config.mainBranch);
+  await at(root)('init', '-q', '--bare', '-b', config.mainBranch, origin);
+  await at(root)('clone', '-q', origin, work);
+  const w = at(work);
+  await w('config', 'user.name', 'Deploy Board Sim');
+  await w('config', 'user.email', 'sim@deploy-board.invalid');
+  await w('checkout', '-q', '-b', config.mainBranch);
   fs.writeFileSync(path.join(work, 'README.md'), '# Simulated project\n\nA local repo for walking the deploy board workflow.\n');
-  git(work, 'add', 'README.md');
-  git(work, 'commit', '-q', '-m', 'Initial commit');
-  git(work, 'push', '-q', '-u', 'origin', config.mainBranch);
-  for (const env of config.environments) git(work, 'push', '-q', 'origin', `${config.mainBranch}:refs/heads/${env.branch}`);
-  git(work, 'fetch', '-q', 'origin');
+  await w('add', 'README.md');
+  await w('commit', '-q', '-m', 'Initial commit');
+  await w('push', '-q', '-u', 'origin', config.mainBranch);
+  for (const env of config.environments) await w('push', '-q', 'origin', `${config.mainBranch}:refs/heads/${env.branch}`);
+  await w('fetch', '-q', 'origin');
   return work;
 }
 
@@ -62,7 +59,7 @@ async function main() {
     console.log(`Simulation already set up at ${root} (use --reset to start again)`);
     return;
   }
-  setupGit(root);
+  await setupGit(root);
   process.env.DEPLOY_BOARD_REPO = work;
   await seedTickets();
   console.log(`Simulation ready at ${root}`);

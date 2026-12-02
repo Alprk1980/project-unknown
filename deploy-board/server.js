@@ -1,11 +1,12 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { getState } = require('./lib/state');
-const { approve, merge, promote, deploy, openPr, jiraRaise, jiraAdvance, ActionError } = require('./lib/actions');
+const actions = require('./lib/actions');
 const config = require('./config.json');
 
-const crypto = require('crypto');
+const { ActionError } = actions;
 
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
@@ -41,10 +42,20 @@ function send(res, status, body, type = 'application/json', extraHeaders = {}) {
   res.end(type === 'application/json' ? JSON.stringify(body) : body);
 }
 
+const MAX_BODY = 1e6;
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 1e6) req.destroy(); });
+    const onData = (c) => {
+      data += c;
+      if (data.length > MAX_BODY) {
+        // Stop collecting, drain the rest so the 413 reply can still be sent
+        req.off('data', onData);
+        req.resume();
+        reject(new ActionError(413, 'Request body too large'));
+      }
+    };
+    req.on('data', onData);
     req.on('end', () => {
       try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new ActionError(400, 'Invalid JSON')); }
     });
@@ -52,23 +63,24 @@ function readBody(req) {
   });
 }
 
+// Every API route: method, path pattern, and handler(captured params, body, url)
+const ROUTES = [
+  ['GET', /^\/api\/state$/, (_, __, url) => getState({ fresh: url.searchParams.get('fresh') === '1' })],
+  ['POST', /^\/api\/prs$/, (_, body) => actions.openPr(body)],
+  ['POST', /^\/api\/prs\/(\d+)\/approve$/, ([n]) => actions.approve(n)],
+  ['POST', /^\/api\/prs\/(\d+)\/merge$/, ([n], body) => actions.merge(n, body)],
+  ['POST', /^\/api\/promote$/, (_, body) => actions.promote(body)],
+  ['POST', /^\/api\/envs\/([a-z0-9-]+)\/deploy$/, ([id], body) => actions.deploy(id, body)],
+  ['POST', /^\/api\/jira\/tickets$/, (_, body) => actions.jiraRaise(body)],
+  ['POST', /^\/api\/jira\/tickets\/([A-Z][A-Z0-9]+-\d+)\/advance$/, ([key], body) => actions.jiraAdvance(key, body)],
+];
+
 async function handleApi(req, res, url) {
-  if (req.method === 'GET' && url.pathname === '/api/state') {
-    return send(res, 200, await getState({ fresh: url.searchParams.get('fresh') === '1' }));
-  }
-  if (req.method === 'POST') {
-    const body = await readBody(req);
-    const approveMatch = url.pathname.match(/^\/api\/prs\/(\d+)\/approve$/);
-    if (approveMatch) return send(res, 200, await approve(approveMatch[1]));
-    const mergeMatch = url.pathname.match(/^\/api\/prs\/(\d+)\/merge$/);
-    if (mergeMatch) return send(res, 200, await merge(mergeMatch[1], body));
-    if (url.pathname === '/api/promote') return send(res, 200, await promote(body));
-    const deployMatch = url.pathname.match(/^\/api\/envs\/([a-z0-9-]+)\/deploy$/);
-    if (deployMatch) return send(res, 200, await deploy(deployMatch[1], body));
-    if (url.pathname === '/api/prs') return send(res, 200, await openPr(body));
-    if (url.pathname === '/api/jira/tickets') return send(res, 200, await jiraRaise(body));
-    const advanceMatch = url.pathname.match(/^\/api\/jira\/tickets\/([A-Z][A-Z0-9]+-\d+)\/advance$/);
-    if (advanceMatch) return send(res, 200, await jiraAdvance(advanceMatch[1], body));
+  for (const [method, pattern, handler] of ROUTES) {
+    const match = url.pathname.match(pattern);
+    if (!match || req.method !== method) continue;
+    const body = method === 'POST' ? await readBody(req) : null;
+    return send(res, 200, await handler(match.slice(1), body, url));
   }
   return send(res, 404, { error: 'Not found' });
 }
