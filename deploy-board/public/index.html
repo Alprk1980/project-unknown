@@ -28,52 +28,72 @@
   </header>
 
   <main>
-    <section class="card-section" aria-labelledby="pipeline-title">
+    <section class="card-section" data-section="pipeline" aria-labelledby="pipeline-title">
       <div class="section-head">
-        <h2 id="pipeline-title">Pipeline</h2>
+        <button class="section-toggle" type="button" aria-expanded="true" aria-controls="pipeline-body">
+          <h2 id="pipeline-title">Pipeline</h2><span class="chev" aria-hidden="true"></span>
+        </button>
         <span id="pipeline-sub" class="section-meta"></span>
       </div>
-      <div id="pipeline" class="pipeline"><div class="skeleton tall"></div></div>
+      <div id="pipeline-body" class="section-body">
+        <div id="pipeline" class="pipeline"><div class="skeleton tall"></div></div>
+      </div>
     </section>
 
-    <section class="card-section" aria-labelledby="prs-title">
+    <section class="card-section" data-section="prs" aria-labelledby="prs-title">
       <div class="section-head">
-        <h2 id="prs-title">Pull requests</h2>
+        <button class="section-toggle" type="button" aria-expanded="true" aria-controls="prs-body">
+          <h2 id="prs-title">Pull requests</h2><span class="chev" aria-hidden="true"></span>
+        </button>
         <span id="prs-count" class="section-meta"></span>
       </div>
-      <div id="prs" class="pr-list"><div class="skeleton"></div></div>
+      <div id="prs-body" class="section-body">
+        <div id="prs" class="pr-list"><div class="skeleton"></div></div>
+      </div>
     </section>
 
-    <section class="card-section" aria-labelledby="tree-title">
+    <section class="card-section" data-section="tree" aria-labelledby="tree-title">
       <div class="section-head">
-        <h2 id="tree-title">Tree</h2>
+        <button class="section-toggle" type="button" aria-expanded="true" aria-controls="tree-body">
+          <h2 id="tree-title">Tree</h2><span class="chev" aria-hidden="true"></span>
+        </button>
         <div id="tree-legend" class="legend"></div>
       </div>
-      <div id="tree" class="tree"><div class="skeleton tall"></div></div>
+      <div id="tree-body" class="section-body">
+        <div id="tree" class="tree"><div class="skeleton tall"></div></div>
+      </div>
     </section>
 
-    <section class="card-section" aria-labelledby="branches-title">
+    <section class="card-section" data-section="branches" aria-labelledby="branches-title">
       <div class="section-head">
-        <h2 id="branches-title">Branches</h2>
+        <button class="section-toggle" type="button" aria-expanded="true" aria-controls="branches-body">
+          <h2 id="branches-title">Branches</h2><span class="chev" aria-hidden="true"></span>
+        </button>
         <div class="head-tools">
           <span id="branches-count" class="section-meta"></span>
           <input id="branch-filter" class="filter" type="search" placeholder="Filter branch or ticket" aria-label="Filter branches or tickets" autocomplete="off" spellcheck="false">
         </div>
       </div>
-      <div class="table-wrap">
-        <table id="branches" class="matrix">
-          <thead><tr></tr></thead>
-          <tbody><tr><td><div class="skeleton"></div></td></tr></tbody>
-        </table>
+      <div id="branches-body" class="section-body">
+        <div class="table-wrap">
+          <table id="branches" class="matrix">
+            <thead><tr></tr></thead>
+            <tbody><tr><td><div class="skeleton"></div></td></tr></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
-    <section class="card-section" aria-labelledby="history-title">
+    <section class="card-section" data-section="history" aria-labelledby="history-title">
       <div class="section-head">
-        <h2 id="history-title">Environment log</h2>
+        <button class="section-toggle" type="button" aria-expanded="true" aria-controls="history-body">
+          <h2 id="history-title">Environment log</h2><span class="chev" aria-hidden="true"></span>
+        </button>
         <span id="history-count" class="section-meta"></span>
       </div>
-      <ol id="history" class="timeline"><li class="skeleton"></li></ol>
+      <div id="history-body" class="section-body">
+        <ol id="history" class="timeline"><li class="skeleton"></li></ol>
+      </div>
     </section>
   </main>
 

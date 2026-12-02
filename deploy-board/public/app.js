@@ -560,6 +560,32 @@
     if (t.dataset.focus) return focusBranchInTree(t.dataset.focus);
     if ('treeToggle' in t.dataset) { treeExpanded = !treeExpanded; renderTree(); }
   });
+  // ---------- collapsible sections (remembered per browser, best effort) ----------
+  const COLLAPSED_KEY = 'deploy-board-collapsed';
+  const readCollapsed = () => {
+    try { return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]')); } catch { return new Set(); }
+  };
+  const writeCollapsed = (set) => {
+    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...set])); } catch { /* storage unavailable */ }
+  };
+  function applyCollapsed(name, collapsed) {
+    const section = document.querySelector(`[data-section="${name}"]`);
+    if (!section) return;
+    section.querySelector('.section-body').hidden = collapsed;
+    section.querySelector('.section-toggle').setAttribute('aria-expanded', String(!collapsed));
+    section.classList.toggle('collapsed', collapsed);
+  }
+  const saved = readCollapsed();
+  document.querySelectorAll('[data-section]').forEach((s) => applyCollapsed(s.dataset.section, saved.has(s.dataset.section)));
+  document.querySelectorAll('.section-toggle').forEach((btn) => btn.addEventListener('click', () => {
+    const name = btn.closest('[data-section]').dataset.section;
+    const set = readCollapsed();
+    const collapse = !set.has(name);
+    if (collapse) set.add(name); else set.delete(name);
+    writeCollapsed(set);
+    applyCollapsed(name, collapse);
+  }));
+
   $('#refresh').addEventListener('click', () => load({ fresh: true }));
   $('#branch-filter').addEventListener('input', (e) => { branchFilter = e.target.value; if (state) renderBranches(); });
 

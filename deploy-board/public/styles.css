@@ -102,6 +102,24 @@ main {
   margin-bottom: 14px;
 }
 .section-head h2 { font-size: 20px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+
+/* Collapsible section header: the title and chevron are the click target */
+.section-toggle {
+  appearance: none; background: none; border: 0; padding: 4px 0; margin: 0;
+  display: inline-flex; align-items: center; gap: 12px; cursor: pointer; color: var(--text);
+  font: inherit;
+}
+.section-toggle h2 { pointer-events: none; }
+.section-toggle:hover h2 { color: var(--blue); }
+.section-toggle:focus-visible { outline: 1px solid var(--blue); outline-offset: 4px; }
+.chev {
+  width: 9px; height: 9px; flex: none; border-right: 1.5px solid var(--blue); border-bottom: 1.5px solid var(--blue);
+  transform: rotate(45deg) translateY(-2px); transition: transform .18s ease;
+}
+.section-toggle[aria-expanded="false"] .chev { transform: rotate(-45deg); }
+.section-body[hidden] { display: none; }
+.section-body { animation: reveal .18s ease-out; }
+@keyframes reveal { from { opacity: 0; transform: translateY(-4px); } }
 .section-meta { font-size: 10.5px; color: var(--muted); }
 .head-tools { display: flex; align-items: center; gap: 14px; }
 
