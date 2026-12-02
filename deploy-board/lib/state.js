@@ -2,6 +2,7 @@ const { exec, execJson } = require('./exec');
 const { summarizeChecks, summarizeReviews, mergeBlockers } = require('./gates');
 const { layoutGraph, placementState } = require('./topology');
 const { createTicketResolver, uniqueTickets } = require('./jira');
+const { summarizeRuns } = require('./deploy');
 const config = require('../config.json');
 
 const resolveTicket = createTicketResolver(config.jira);
@@ -120,6 +121,24 @@ async function buildGraph(remote, reach, ticketByBranch) {
   };
 }
 
+// Recent runs of each deploy workflow. A missing workflow is reported, not fatal.
+async function loadDeployRuns(workflows) {
+  const runs = [];
+  let error = null;
+  for (const workflow of workflows) {
+    try {
+      const got = await execJson('gh', ['run', 'list', '--workflow', workflow,
+        '--limit', String(config.deployRunLimit || 30),
+        '--json', 'databaseId,status,conclusion,headBranch,createdAt,url,displayTitle']);
+      runs.push(...got);
+    } catch (err) {
+      error = err.message;
+    }
+  }
+  runs.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return { runs, error };
+}
+
 function shapePr(pr) {
   const approvals = summarizeReviews(pr.reviews, pr.author?.login);
   const checks = summarizeChecks(pr.statusCheckRollup);
@@ -170,10 +189,12 @@ async function buildState() {
   const started = Date.now();
   await git(['fetch', '--prune', 'origin']);
 
-  const [remote, openPrs, repoInfo] = await Promise.all([
+  const deployWorkflows = [...new Set(ENVS.map((e) => e.deploy?.workflow).filter(Boolean))];
+  const [remote, openPrs, repoInfo, deployRuns] = await Promise.all([
     listRemoteBranches(),
     execJson('gh', ['pr', 'list', '--state', 'open', '--limit', '100', '--json', PR_FIELDS]),
     execJson('gh', ['repo', 'view', '--json', 'nameWithOwner,url']),
+    loadDeployRuns(deployWorkflows),
   ]);
 
   const present = new Set(remote.map((b) => b.name));
@@ -250,6 +271,12 @@ async function buildState() {
       exists: Boolean(head),
       head: head ? { sha: head.short, subject: head.subject, author: head.author, date: head.date } : null,
       aheadOfMain: head ? await count(`origin/${MAIN}..origin/${env.branch}`) : 0,
+      deploy: env.deploy ? {
+        workflow: env.deploy.workflow,
+        confirm: Boolean(env.confirmDeploy),
+        ...summarizeRuns(deployRuns.runs, env.branch),
+        error: deployRuns.error,
+      } : null,
       lastChange: history[0] || null,
       branchesHere: branches.filter((b) => b.placement[env.id].state === 'on').length,
       partialHere: branches.filter((b) => b.placement[env.id].state === 'partial').length,

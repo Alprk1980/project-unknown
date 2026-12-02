@@ -1,5 +1,6 @@
 const { exec, execJson } = require('./exec');
-const { shapePr, invalidate, ENVS, config } = require('./state');
+const { shapePr, invalidate, ENVS, config, getState } = require('./state');
+const { deployBlockers, summarizeRuns } = require('./deploy');
 
 const PR_FIELDS = [
   'number', 'title', 'headRefName', 'baseRefName', 'author', 'isDraft', 'reviews',
@@ -68,4 +69,28 @@ async function promote({ from, to }) {
   return { ok: true, message: `Opened ${title} (${count} commit${count === 1 ? '' : 's'})`, url };
 }
 
-module.exports = { approve, merge, promote, ActionError };
+async function deploy(envId, { confirm } = {}) {
+  const env = ENVS.find((e) => e.id === envId);
+  if (!env) throw new ActionError(404, `Unknown environment: ${envId}`);
+
+  // Re-read the runs fresh so a double click can't start two deploys
+  const runs = await execJson('gh', ['run', 'list', '--workflow', env.deploy?.workflow || 'deploy.yml',
+    '--limit', String(config.deployRunLimit || 30),
+    '--json', 'databaseId,status,conclusion,headBranch,createdAt,url,displayTitle']).catch(() => []);
+  const { active } = summarizeRuns(runs, env.branch);
+
+  const state = await getState({ fresh: true });
+  const envState = state.environments.find((e) => e.id === envId);
+  const reasons = deployBlockers({ env: { ...env, exists: Boolean(envState?.exists) }, activeRun: active, confirm });
+  if (reasons.length) {
+    const status = active ? 409 : 400;
+    throw new ActionError(status, reasons[0], { blockers: reasons });
+  }
+
+  const workflow = env.deploy.workflow;
+  await exec('gh', ['workflow', 'run', workflow, '--ref', env.branch, '-f', `environment=${env.id}`]);
+  invalidate();
+  return { ok: true, message: `Started deploy to ${env.name} from ${env.branch}` };
+}
+
+module.exports = { approve, merge, promote, deploy, ActionError };

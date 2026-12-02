@@ -192,6 +192,15 @@ main {
   font: 10px var(--mono); letter-spacing: .1em; color: var(--blue);
 }
 
+/* ---------- deploy ---------- */
+.deploy { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.deploy-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.deploy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.deploy-row a { min-width: 0; color: var(--text-2); }
+.deploy-row a:hover { color: var(--blue); }
+.bad-text { color: var(--text); }
+.deploy .btn:disabled { opacity: .35; }
+
 /* ---------- refs (branch labels) ---------- */
 .ref {
   display: inline-block; font: 10.5px var(--mono); letter-spacing: .04em;

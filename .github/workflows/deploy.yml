@@ -1,0 +1,32 @@
+# Deploy workflow triggered from the deploy board.
+#
+# The board runs this on the environment's branch (tst, uat or prd) with the
+# environment id as an input. Replace the placeholder step with the real deploy.
+# Until then it only echoes, so pressing Deploy on the board deploys nothing.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy (tst, uat or prd)
+        required: true
+        type: choice
+        options: [tst, uat, prd]
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Placeholder deploy
+        run: |
+          echo "Would deploy $(git rev-parse --short HEAD) to ${{ inputs.environment }}"
+          echo "Replace this step with the real deploy."

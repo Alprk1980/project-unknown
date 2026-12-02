@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { getState } = require('./lib/state');
-const { approve, merge, promote, ActionError } = require('./lib/actions');
+const { approve, merge, promote, deploy, ActionError } = require('./lib/actions');
 const config = require('./config.json');
 
 const crypto = require('crypto');
@@ -63,6 +63,8 @@ async function handleApi(req, res, url) {
     const mergeMatch = url.pathname.match(/^\/api\/prs\/(\d+)\/merge$/);
     if (mergeMatch) return send(res, 200, await merge(mergeMatch[1], body));
     if (url.pathname === '/api/promote') return send(res, 200, await promote(body));
+    const deployMatch = url.pathname.match(/^\/api\/envs\/([a-z0-9-]+)\/deploy$/);
+    if (deployMatch) return send(res, 200, await deploy(deployMatch[1], body));
   }
   return send(res, 404, { error: 'Not found' });
 }

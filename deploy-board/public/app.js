@@ -171,6 +171,52 @@
     $('#stats').innerHTML = tiles.map(([v, k, hot]) => `<div class="stat-tile ${hot ? 'hot' : ''}"><div class="v">${v}</div><div class="k">${esc(k)}</div></div>`).join('');
   }
 
+  // ---------- deploys ----------
+  const deploy = async (envId) => {
+    const env = state.environments.find((e) => e.id === envId);
+    const cfg = state.config.environments.find((e) => e.id === envId);
+    const typed = Boolean(cfg.confirmDeploy);
+    const ok = await dialog({
+      title: `Deploy ${env.branch} to ${env.name}?`,
+      body: `Runs the ${env.deploy.workflow} workflow on ${env.branch} (${env.head?.sha || 'no commit'}).`
+        + (typed ? ` Type "${env.branch}" to confirm.` : ''),
+      ok: `Deploy to ${env.name}`,
+      danger: typed,
+      inputLabel: typed ? `Type "${env.branch}" to confirm` : null,
+      expected: typed ? env.branch : null,
+    });
+    if (!ok) return;
+    const confirm = typeof ok === 'string' ? ok : undefined;
+    await act(() => api(`/api/envs/${envId}/deploy`, { confirm }));
+  };
+
+  function runChip(last) {
+    if (!last) return `<span class="chip none">No runs yet</span>`;
+    if (last.conclusion === 'success') return `<span class="chip ok">Last run passed</span>`;
+    if (last.conclusion === 'failure') return `<span class="chip bad">Last run failed</span>`;
+    return `<span class="chip warn">Last run ${esc(last.conclusion || last.status)}</span>`;
+  }
+
+  function deployBlock(env) {
+    const d = env.deploy;
+    if (!d) return '';
+    const status = d.active
+      ? `<span class="chip warn">${d.active.status === 'queued' ? 'Queued' : 'Deploying'}…</span>`
+      : runChip(d.last);
+    const last = d.last
+      ? `<a class="small muted clip" href="${esc(d.last.url)}" target="_blank" rel="noopener" title="${esc(d.last.title)}">#${d.last.id} · ${ago(d.last.createdAt)}</a>`
+      : `<span class="small muted">Nothing deployed from here yet</span>`;
+    const disabled = !env.exists || d.active || d.error ? 'disabled' : '';
+    const error = d.error ? `<div class="small bad-text" title="${esc(d.error)}">Workflow unavailable: ${esc(d.error.split('\n')[0])}</div>` : '';
+    return `<div class="deploy">
+        <div class="deploy-top"><span class="label muted">Deploy</span>${status}</div>
+        <div class="deploy-row">${last}
+          <button class="btn sm ${env.id === 'prd' ? 'danger' : 'primary'}" data-deploy="${esc(env.id)}" ${disabled}>Deploy</button>
+        </div>
+        ${error}
+      </div>`;
+  }
+
   // ---------- pipeline ----------
   function renderPipeline() {
     const envs = state.environments;
@@ -221,6 +267,7 @@
         </div>
         ${tickets}
         <div class="small muted mono">${plural(env.aheadOfMain, 'commit')} ahead of ${esc(state.config.mainBranch)}</div>
+        ${deployBlock(env)}
         <div class="env-foot">${promoBlock(env, p)}</div>
       </article>`;
   }
@@ -509,6 +556,7 @@
     if (t.dataset.approve) return approve(state.pullRequests.find((p) => p.number === Number(t.dataset.approve)));
     if (t.dataset.merge) return merge(state.pullRequests.find((p) => p.number === Number(t.dataset.merge)));
     if (t.dataset.promote) return promote(t.dataset.promote);
+    if (t.dataset.deploy) return deploy(t.dataset.deploy);
     if (t.dataset.focus) return focusBranchInTree(t.dataset.focus);
     if ('treeToggle' in t.dataset) { treeExpanded = !treeExpanded; renderTree(); }
   });

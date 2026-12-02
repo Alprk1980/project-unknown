@@ -4,10 +4,11 @@
   "mergeMethod": "merge",
   "port": 4680,
   "environments": [
-    { "id": "tst", "name": "Test", "branch": "tst" },
-    { "id": "uat", "name": "UAT", "branch": "uat" },
-    { "id": "prd", "name": "Production", "branch": "prd", "confirmMerge": true }
+    { "id": "tst", "name": "Test", "branch": "tst", "deploy": { "workflow": "deploy.yml" } },
+    { "id": "uat", "name": "UAT", "branch": "uat", "deploy": { "workflow": "deploy.yml" } },
+    { "id": "prd", "name": "Production", "branch": "prd", "confirmMerge": true, "confirmDeploy": true, "deploy": { "workflow": "deploy.yml" } }
   ],
+  "deployRunLimit": 30,
   "jira": {
     "baseUrl": null,
     "keyPattern": "[A-Z][A-Z0-9]+-\\d+",
