@@ -45,17 +45,29 @@
       $('#dialog-ok').textContent = ok;
       $('#dialog-ok').className = `btn ${danger ? 'danger' : 'primary'}`;
       $('#dialog-input-wrap').hidden = !inputLabel;
+      const okBtn = $('#dialog-ok');
+      const hint = $('#dialog-hint');
+      const matches = () => !expected || input.value.trim() === expected;
+      const onInput = () => {
+        okBtn.disabled = !matches();
+        hint.textContent = input.value && !matches() ? `Doesn't match "${expected}" yet` : '';
+      };
       if (inputLabel) {
         $('#dialog-input-label').textContent = inputLabel;
         input.value = '';
         input.placeholder = expected || '';
+        input.addEventListener('input', onInput);
       }
+      onInput();
       d.hidden = false;
       setTimeout(() => (inputLabel ? input : $('#dialog-ok')).focus(), 20);
 
       const close = (result) => {
         d.hidden = true;
         form.removeEventListener('submit', onSubmit);
+        input.removeEventListener('input', onInput);
+        okBtn.disabled = false;
+        hint.textContent = '';
         $('#dialog-cancel').removeEventListener('click', onCancel);
         d.removeEventListener('click', onBackdrop);
         document.removeEventListener('keydown', onKey);
@@ -63,7 +75,7 @@
       };
       const onSubmit = (e) => {
         e.preventDefault();
-        if (expected && input.value.trim() !== expected) { input.focus(); return; }
+        if (!matches()) { input.focus(); return; }
         close(inputLabel ? input.value.trim() : true);
       };
       const onCancel = () => close(false);
@@ -442,6 +454,12 @@
     return `<span class="chip ok">${c.passing} passing</span>`;
   }
 
+  // A promotion PR carries what its source lane has and its target lacks
+  function promotionTickets(pr) {
+    const env = state.environments.find((e) => e.branch === pr.head);
+    return env?.pendingPromotion?.to === pr.base ? env.pendingPromotion.tickets : [];
+  }
+
   function renderPRs() {
     const prs = state.pullRequests;
     $('#prs-count').textContent = `${state.counts.openPrs} open · ${state.counts.mergeable} ready to merge`;
@@ -457,7 +475,7 @@
       return `
         <article class="pr ${pr.canMerge ? 'ready' : 'blocked'} ${pr.kind}" id="pr-${pr.number}">
           <div class="grow">
-            <div class="pr-top">${pr.ticket ? ticketChip(pr.ticket, { summary: true }) : ''}${pr.kind === 'promotion' ? '<span class="chip info">Promotion</span>' : ''}</div>
+            <div class="pr-top">${pr.ticket ? ticketChip(pr.ticket, { summary: true }) : ''}${pr.kind === 'promotion' ? `<span class="chip info">Promotion</span>${ticketChips(promotionTickets(pr), 6)}` : ''}</div>
             <div class="pr-title">${link(pr.url, `#${pr.number} ${esc(pr.title)}`)}</div>
             <div class="pr-meta">
               <span class="route"><b>${esc(pr.head)}</b> → ${esc(pr.base)}</span>
@@ -639,19 +657,33 @@
   }
 
   // ---------- history ----------
+  // The same commit can head several lanes' logs (the shared first commit, a fast-forward):
+  // show it once, tagged with every lane it landed on
+  function groupHistory(entries) {
+    const bySha = new Map();
+    for (const e of entries) {
+      const g = bySha.get(e.sha);
+      if (g) g.lanes.push({ env: e.env, branch: e.branch });
+      else bySha.set(e.sha, { ...e, lanes: [{ env: e.env, branch: e.branch }] });
+    }
+    return [...bySha.values()];
+  }
+
   function renderHistory() {
     // An entry is live when every ticket it brought is live; the last lane's own log stays
-    const isLiveEntry = (e) => e.env !== state.lastEnv.id && e.tickets.length > 0 && e.tickets.every(isLiveTicket);
-    const h = hideLive ? state.history.filter((e) => !isLiveEntry(e)) : state.history;
-    $('#history-count').textContent = `${h.length} most recent · ${lanesUp()} environments${hiddenNote(state.history.length - h.length)}`;
+    const lastId = state.lastEnv.id;
+    const isLiveEntry = (g) => !g.lanes.some((l) => l.env === lastId) && g.tickets.length > 0 && g.tickets.every(isLiveTicket);
+    const all = groupHistory(state.history);
+    const h = hideLive ? all.filter((g) => !isLiveEntry(g)) : all;
+    $('#history-count').textContent = `${h.length} most recent · ${lanesUp()} environments${hiddenNote(all.length - h.length)}`;
     if (!h.length) {
-      $('#history').innerHTML = `<li><span></span><span class="muted">${state.history.length ? 'Everything here is live. Turn off Hide live to see it.' : 'Nothing has landed yet.'}</span><span></span></li>`;
+      $('#history').innerHTML = `<li><span></span><span class="muted">${all.length ? 'Everything here is live. Turn off Hide live to see it.' : 'Nothing has landed yet.'}</span><span></span></li>`;
       return;
     }
     $('#history').innerHTML = h.map((e) => `<li>
-        <span class="node ${esc(e.env)} ${e.kind === 'promotion' ? 'promo' : ''}"></span>
+        <span class="node ${esc(e.lanes[e.lanes.length - 1].env)} ${e.kind === 'promotion' ? 'is-promo' : ''}"></span>
         <div class="grow">
-          <div class="log-line"><span class="env-tag inline" ${envStyle(e.env)}>${esc(e.branch)}</span>
+          <div class="log-line">${e.lanes.map((l) => `<span class="env-tag inline" ${envStyle(l.env)}>${esc(l.branch)}</span>`).join('')}
             <span class="kind">${esc(e.kind)}</span>${ticketChips(e.tickets)}<span class="log-subject">${esc(e.subject)}</span></div>
           <div class="small muted"><span class="mono">${esc(e.short)}</span> · ${esc(e.author)}${e.mergedBranch ? ` · from ${esc(e.mergedBranch)}` : ''}${e.pr ? ` · PR #${e.pr}` : ''}</div>
         </div>

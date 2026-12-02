@@ -106,7 +106,8 @@
       <ul id="dialog-list" class="dialog-list" hidden></ul>
       <label id="dialog-input-wrap" hidden>
         <span id="dialog-input-label" class="small"></span>
-        <input id="dialog-input" autocomplete="off" spellcheck="false">
+        <input id="dialog-input" autocomplete="off" spellcheck="false" aria-describedby="dialog-hint">
+        <span id="dialog-hint" class="dialog-hint small" aria-live="polite"></span>
       </label>
       <div class="dialog-actions">
         <button type="button" class="btn ghost" id="dialog-cancel">Cancel</button>

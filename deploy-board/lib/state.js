@@ -29,7 +29,8 @@ const isOn = (branch, env) => branch.placement[env.id].state === 'on';
 
 let cache = null;
 let cachedAt = 0;
-const TTL_MS = 15_000;
+// How long a built state is reused. Hosts that change in seconds (the simulation) set less.
+const TTL_MS = host.stateTtlMs ?? 15_000;
 
 function invalidate() {
   cache = null;

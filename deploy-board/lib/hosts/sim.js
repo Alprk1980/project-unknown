@@ -78,6 +78,8 @@ module.exports = {
   reviewer: REVIEWER,
   // Runs appear with their name straight away, unlike GitHub's queued runs
   runsNamedOnDispatch: true,
+  // CI and deploys move in seconds here, so don't serve state older than this
+  stateTtlMs: 1500,
   jira: require('./sim-jira'),
 
   repoInfo: async () => ({ nameWithOwner: `${OWNER}/${path.basename(repoRoot())}`, url: '#' }),
