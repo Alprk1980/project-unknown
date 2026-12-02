@@ -285,6 +285,19 @@ async function buildState() {
     });
   }
 
+  // Everything not yet fully on the first lane: the entry point into the pipeline
+  const firstEnv = ENVS[0];
+  environments[0].waiting = branches
+    .filter((b) => b.placement[firstEnv.id].state !== 'on')
+    .map((b) => ({
+      name: b.name,
+      ticket: b.ticket,
+      ahead: b.ahead,
+      partial: b.placement[firstEnv.id].state === 'partial',
+      missing: b.placement[firstEnv.id].missing,
+      pr: b.pr,
+    }));
+
   // A merge's second parent is the tip of the branch it brought in: that branch's ticket.
   // A promotion carries every branch reachable from its second parent but not its first.
   const isAncestor = (a, b) => git(['merge-base', '--is-ancestor', a, b]).then(() => true, () => false);
@@ -325,6 +338,7 @@ async function buildState() {
       graphCommits: graph.commits.length,
       ticketsInFlight: inFlight.length,
       ticketsLive: live.length,
+      waitingForFirst: environments[0].waiting.length,
       waitingForLast,
       placeholderTickets: branches.filter((b) => b.ticket?.placeholder).length,
     },
