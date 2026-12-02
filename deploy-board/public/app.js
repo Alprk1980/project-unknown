@@ -10,6 +10,11 @@
   let treeExpanded = false;
   let branchFilter = '';
 
+  // Hide work that is already live (fully on the last lane). On by default; per browser.
+  const HIDE_LIVE_KEY = 'deploy-board-hide-live';
+  let hideLive = (() => { try { return localStorage.getItem(HIDE_LIVE_KEY) !== '0'; } catch { return true; } })();
+  let live = { branches: new Set(), tickets: new Set() }; // rebuilt on every render
+
   // ---------- helpers ----------
   function ago(iso) {
     if (!iso) return '—';
@@ -107,6 +112,22 @@
   const envStyle = (id) => `style="--env-color: var(--${esc(id)})"`;
   const lanesUp = () => state.environments.filter((e) => e.exists).length;
   const ticketLine = (t) => `${t.key}${t.summary ? ` · ${t.summary}` : ''}`;
+
+  // What is live: branches fully on the last lane, and their tickets
+  function computeLive() {
+    const last = state.lastEnv.id;
+    const branches = state.branches.filter((b) => b.placement[last]?.state === 'on');
+    return {
+      branches: new Set(branches.map((b) => b.name)),
+      tickets: new Set(branches.map((b) => b.ticket?.key).filter(Boolean)),
+    };
+  }
+  const isLiveTicket = (t) => live.tickets.has(t.key);
+  // Lanes before the last one drop live tickets when hiding; the last lane shows what is live
+  const shownTickets = (env) => (hideLive && env.id !== state.lastEnv.id
+    ? env.ticketsHere.filter((t) => !isLiveTicket(t))
+    : env.ticketsHere);
+  const hiddenNote = (n) => (hideLive && n ? ` · ${n} live hidden` : '');
 
   // In-page links (the simulation's #pr-1) stay in the tab; real ones open a new tab
   function link(url, inner, { cls = '', title = '' } = {}) {
@@ -267,7 +288,8 @@
       ? `<div class="value small">${ago(env.lastChange.date)}</div><div class="small muted clip" title="${esc(env.lastChange.subject)}">${esc(capitalize(env.lastChange.kind))}</div>`
       : `<div class="value small muted">None yet</div>`;
 
-    const tickets = env.ticketsHere.length ? `<div class="refs">${ticketChips(env.ticketsHere, 5)}</div>` : '';
+    const visible = shownTickets(env);
+    const tickets = visible.length ? `<div class="refs">${ticketChips(visible, 5)}</div>` : '';
 
     return `
       <article class="env" ${envStyle(env.id)}>
@@ -278,8 +300,9 @@
         ${head}
         <div class="env-stats">
           <div class="stat"><div class="label">Last change</div>${last}</div>
-          ${statBox('Tickets here', env.ticketsHere.length,
-            `${plural(env.branchesHere, 'branch', 'branches')}${env.partialHere ? ` · ${env.partialHere} partly` : ''}`)}
+          ${statBox('Tickets here', visible.length,
+            `${plural(env.branchesHere, 'branch', 'branches')}${env.partialHere ? ` · ${env.partialHere} partly` : ''}`
+            + hiddenNote(env.ticketsHere.length - visible.length))}
         </div>
         ${tickets}
         ${deployBlock(env)}
@@ -594,10 +617,11 @@
     const envs = state.config.environments;
     const filter = branchFilter.trim().toLowerCase();
     const matches = (b) => !filter || [b.name, b.ticket?.key, b.ticket?.summary].some((v) => v && v.toLowerCase().includes(filter));
-    const shown = state.branches.filter(matches);
-    $('#branches-count').textContent = filter
+    const shown = state.branches.filter((b) => matches(b) && !(hideLive && live.branches.has(b.name)));
+    const liveHidden = hideLive ? state.branches.filter((b) => matches(b) && live.branches.has(b.name)).length : 0;
+    $('#branches-count').textContent = (filter
       ? `${shown.length} of ${state.counts.branches}`
-      : `${state.counts.branches} branches · ${state.counts.unmerged} not in any env`;
+      : `${shown.length} branches · ${state.counts.unmerged} not in any env`) + hiddenNote(liveHidden);
     document.querySelector('#branches thead tr').innerHTML = `<th>Ticket</th><th>Branch</th><th>vs ${esc(state.config.mainBranch)}</th>`
       + envs.map((e) => `<th class="center">${esc(e.branch)}</th>`).join('')
       + '<th>Status</th><th>Open PR</th><th>Last commit</th>';
@@ -611,15 +635,17 @@
         <td class="small muted" title="${esc(b.subject)}">${esc(b.author)} · ${ago(b.date)}</td>
       </tr>`).join('');
     $('#branches tbody').innerHTML = rows
-      || `<tr><td colspan="${7 + envs.length}"><div class="empty">${filter ? 'Nothing matches.' : 'No feature branches.'}</div></td></tr>`;
+      || `<tr><td colspan="${7 + envs.length}"><div class="empty">${filter ? 'Nothing matches.' : liveHidden ? 'Everything here is live. Turn off Hide live to see it.' : 'No feature branches.'}</div></td></tr>`;
   }
 
   // ---------- history ----------
   function renderHistory() {
-    const h = state.history;
-    $('#history-count').textContent = `${h.length} most recent · ${lanesUp()} environments`;
+    // An entry is live when every ticket it brought is live; the last lane's own log stays
+    const isLiveEntry = (e) => e.env !== state.lastEnv.id && e.tickets.length > 0 && e.tickets.every(isLiveTicket);
+    const h = hideLive ? state.history.filter((e) => !isLiveEntry(e)) : state.history;
+    $('#history-count').textContent = `${h.length} most recent · ${lanesUp()} environments${hiddenNote(state.history.length - h.length)}`;
     if (!h.length) {
-      $('#history').innerHTML = `<li><span></span><span class="muted">Nothing has landed yet.</span><span></span></li>`;
+      $('#history').innerHTML = `<li><span></span><span class="muted">${state.history.length ? 'Everything here is live. Turn off Hide live to see it.' : 'Nothing has landed yet.'}</span><span></span></li>`;
       return;
     }
     $('#history').innerHTML = h.map((e) => `<li>
@@ -644,12 +670,29 @@
       + `<span class="sep">·</span>${esc(state.config.requiredApprovals)} approval per gate`
       + placeholder;
     $('#updated').textContent = `Updated ${new Date(state.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · ${state.durationMs} ms`;
+    live = computeLive();
+    renderHideLive();
     renderStats();
     renderPipeline();
     renderPRs();
     renderTree();
     renderBranches();
     renderHistory();
+  }
+
+  function renderHideLive() {
+    const btn = $('#hide-live');
+    btn.setAttribute('aria-pressed', String(hideLive));
+    btn.textContent = hideLive ? `Hiding live · ${live.branches.size}` : 'Hide live';
+    btn.title = hideLive
+      ? `${plural(live.branches.size, 'branch', 'branches')} already on ${state.lastEnv.branch} are hidden. Click to show them.`
+      : `Hide branches and tickets already on ${state.lastEnv.branch}`;
+  }
+
+  function toggleHideLive() {
+    hideLive = !hideLive;
+    try { localStorage.setItem(HIDE_LIVE_KEY, hideLive ? '1' : '0'); } catch { /* storage unavailable */ }
+    if (state) render();
   }
 
   // ---------- events ----------
@@ -692,6 +735,7 @@
   }));
 
   $('#refresh').addEventListener('click', () => load({ fresh: true }));
+  $('#hide-live').addEventListener('click', toggleHideLive);
   document.addEventListener('submit', (e) => {
     const form = e.target.closest('.jira-raise');
     if (!form) return;
@@ -701,16 +745,17 @@
     raiseTicket(form.type.value, summary);
   });
 
-  // Keyboard: R refreshes, / jumps to the branch filter, Esc leaves it
+  // Keyboard: R refreshes, L toggles Hide live, / jumps to the branch filter, Esc leaves it
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || !$('#dialog').hidden) return;
-    const typing = e.target.closest('input, textarea, select, [contenteditable="true"]');
+    const typing = e.target.closest?.('input, textarea, select, [contenteditable="true"]');
     if (typing) {
       if (e.key === 'Escape' && e.target.id === 'branch-filter') e.target.blur();
       return;
     }
     if (e.key === 'r' || e.key === 'R') { e.preventDefault(); load({ fresh: true }); }
     if (e.key === '/') { e.preventDefault(); $('#branch-filter').focus(); }
+    if (e.key === 'l' || e.key === 'L') { e.preventDefault(); toggleHideLive(); }
   });
   $('#branch-filter').addEventListener('input', (e) => { branchFilter = e.target.value; if (state) renderBranches(); });
 
