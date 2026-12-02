@@ -266,10 +266,39 @@
             <div class="small muted">${plural(env.branchesHere, 'branch', 'branches')}${env.partialHere ? ` · ${env.partialHere} partly` : ''}</div></div>
         </div>
         ${tickets}
+        ${waitingBlock(env)}
         <div class="small muted mono">${plural(env.aheadOfMain, 'commit')} ahead of ${esc(state.config.mainBranch)}</div>
         ${deployBlock(env)}
         <div class="env-foot">${promoBlock(env, p)}</div>
       </article>`;
+  }
+
+  // Branches still waiting to enter the first lane, with a link to open each PR
+  function waitingBlock(env) {
+    if (!env.waiting) return '';
+    const n = env.waiting.length;
+    const rows = env.waiting.map((b) => {
+      const pr = b.pr
+        ? `<a class="chip ok" href="${esc(b.pr.url)}" target="_blank" rel="noopener">PR #${b.pr.number}</a>`
+        : `<a class="chip" href="${esc(state.repoUrl)}/compare/${esc(env.branch)}...${esc(b.name)}?expand=1" target="_blank" rel="noopener">Open PR</a>`;
+      return `<li class="waiting-row">
+          <div class="waiting-main">
+            ${b.ticket ? ticketChip(b.ticket) : ''}
+            <span class="ref" title="${esc(b.name)}">${esc(b.name)}</span>
+          </div>
+          <div class="waiting-meta">
+            <span class="small muted">${b.partial ? `${b.missing} of ${b.ahead} not on ${esc(env.branch)}` : `+${b.ahead} commits`}</span>
+            ${pr}
+          </div>
+        </li>`;
+    }).join('');
+    return `<section class="waiting" aria-label="Waiting for ${esc(env.branch)}">
+        <div class="waiting-head">
+          <span class="label muted">Waiting for ${esc(env.branch)}</span>
+          <span class="waiting-count">${n}</span>
+        </div>
+        ${n ? `<ul class="waiting-list">${rows}</ul>` : `<div class="small muted">Nothing waiting. Every branch is on ${esc(env.branch)}.</div>`}
+      </section>`;
   }
 
   function promoBlock(env, p) {

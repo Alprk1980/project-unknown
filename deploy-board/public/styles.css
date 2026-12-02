@@ -210,6 +210,18 @@ main {
   font: 10px var(--mono); letter-spacing: .1em; color: var(--blue);
 }
 
+/* ---------- waiting for the first lane ---------- */
+.waiting { border: 1px dashed var(--line-2); padding: 12px; display: grid; gap: 10px; }
+.waiting-head { display: flex; align-items: center; justify-content: space-between; }
+.waiting-count { font: 700 20px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--blue); }
+.waiting-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.waiting-row { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); min-width: 0; }
+.waiting-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.waiting-main .ref { max-width: 100%; }
+.waiting-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+a.chip { text-decoration: none; }
+a.chip:hover { border-color: var(--text); }
+
 /* ---------- deploy ---------- */
 .deploy { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
 .deploy-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
