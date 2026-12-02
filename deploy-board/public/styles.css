@@ -64,13 +64,15 @@ b, strong { font-weight: 650; }
 
 /* ---------- hero ---------- */
 .hero {
-  max-width: 1280px; margin: 0 auto;
-  padding: 12px clamp(16px, 3vw, 36px) 12px;
+  max-width: 1760px; margin: 0 auto;
+  padding: 12px clamp(20px, 2.5vw, 40px) 12px;
   border-bottom: 1px solid var(--line);
 }
 .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .eyebrow { color: var(--blue); font-size: 11px; }
 .hero-actions { display: flex; align-items: center; gap: 12px; }
+.kbd-hint { font: 10px var(--mono); letter-spacing: .08em; color: var(--muted); }
+.kbd-hint kbd { font: inherit; color: var(--text-2); border: 1px solid var(--line-2); padding: 0 4px; margin: 0 2px; }
 .hero-actions .updated { font: 11px var(--mono); letter-spacing: .08em; color: var(--muted); }
 .hero-main { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; margin-top: 10px; }
 .hero h1 { font-size: clamp(24px, 3.4vw, 32px); font-weight: 700; letter-spacing: -0.01em; line-height: 1.05; }
@@ -84,17 +86,14 @@ b, strong { font-weight: 650; }
 .stat-tile .v { font: 700 20px/1 var(--display); font-variant-numeric: tabular-nums; }
 .stat-tile .k { font-size: 10px; color: var(--muted); margin-top: 8px; }
 .stat-tile.hot .v { color: var(--blue); }
-@media (max-width: 720px) {
-  .stats { grid-template-columns: repeat(2, 1fr); width: 100%; }
-  .stat-tile:nth-child(3) { border-left: 0; }
-  .stat-tile:nth-child(n+3) { border-top: 1px solid var(--line); }
-}
 
 /* ---------- layout ---------- */
 main {
-  max-width: 1280px; margin: 0 auto;
-  padding: 14px clamp(16px, 3vw, 36px) 40px;
+  max-width: 1760px; margin: 0 auto;
+  padding: 14px clamp(20px, 2.5vw, 40px) 40px;
   display: grid; gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "pipeline" "prs" "tree" "branches" "history";
 }
 .card-section { min-width: 0; }
 .section-head {
@@ -172,7 +171,7 @@ main {
 /* ---------- pipeline ---------- */
 .pipeline { display: grid; grid-template-columns: minmax(0, 1fr) 52px minmax(0, 1fr) 52px minmax(0, 1fr) 52px minmax(0, 1fr); align-items: stretch; }
 @media (max-width: 1180px) {
-  .pipeline { grid-template-columns: 1fr; gap: 8px; }
+  .pipeline { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   .flow { display: none !important; }
 }
 .env { transition: border-color .15s ease; padding: 12px 12px 10px; display: flex; flex-direction: column; gap: 9px; }
@@ -277,10 +276,6 @@ a.ticket:hover { border-color: var(--blue); text-decoration: none; }
 .route b { color: var(--text); font-weight: 600; }
 .blockers { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
 .pr-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
-@media (max-width: 640px) {
-  .pr { grid-template-columns: 1fr; }
-  .pr-actions { justify-content: flex-start; }
-}
 
 /* ---------- tree ---------- */
 .tree {
@@ -326,10 +321,6 @@ a.ticket:hover { border-color: var(--blue); text-decoration: none; }
 .pip.on.uat { background: var(--uat); }
 .pip.on.prd { background: var(--prd); box-shadow: 0 0 8px rgba(0, 215, 255, .6); }
 .tree-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px 8px; border-top: 1px solid var(--line); font: 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
-@media (max-width: 640px) {
-  .tree-head, .tree-row { grid-template-columns: minmax(0, 1fr) 72px; }
-  .tree-sha, .tree-when { display: none; }
-}
 
 /* ---------- branch matrix ---------- */
 .table-wrap { overflow-x: auto; }
@@ -432,3 +423,23 @@ table.matrix { width: 100%; border-collapse: collapse; min-width: 820px; }
 }
 
 .env:not(.jira-card):hover { border-color: var(--line-2); }
+
+/* ---------- PC layout ---------- */
+body { min-width: 1024px; }
+[data-section="pipeline"] { grid-area: pipeline; }
+[data-section="prs"] { grid-area: prs; }
+[data-section="tree"] { grid-area: tree; }
+[data-section="branches"] { grid-area: branches; }
+[data-section="history"] { grid-area: history; }
+/* Wide screens: the two short lists sit side by side under the pipeline */
+@media (min-width: 1400px) {
+  main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "pipeline pipeline"
+      "prs      history"
+      "tree     tree"
+      "branches branches";
+  }
+  .timeline { max-height: 360px; overflow: auto; }
+}

@@ -631,6 +631,18 @@
   }));
 
   $('#refresh').addEventListener('click', () => load({ fresh: true }));
+
+  // Keyboard: R refreshes, / jumps to the branch filter, Esc leaves it
+  document.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || !$('#dialog').hidden) return;
+    const typing = e.target.closest('input, textarea, select, [contenteditable="true"]');
+    if (typing) {
+      if (e.key === 'Escape' && e.target.id === 'branch-filter') e.target.blur();
+      return;
+    }
+    if (e.key === 'r' || e.key === 'R') { e.preventDefault(); load({ fresh: true }); }
+    if (e.key === '/') { e.preventDefault(); $('#branch-filter').focus(); }
+  });
   $('#branch-filter').addEventListener('input', (e) => { branchFilter = e.target.value; if (state) renderBranches(); });
 
   async function load({ fresh = false } = {}) {
