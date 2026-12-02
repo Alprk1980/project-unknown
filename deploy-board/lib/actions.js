@@ -69,6 +69,11 @@ async function promote({ from, to }) {
   return { ok: true, message: `Opened ${title} (${count} commit${count === 1 ? '' : 's'})`, url };
 }
 
+// GitHub shows a run's name only once it starts, so a just-queued deploy would look
+// idle. Remember each dispatch for a short window and block repeats against it.
+const DISPATCH_LOCK_MS = 120_000;
+const lastDispatch = new Map(); // env id -> epoch ms
+
 async function deploy(envId, { confirm } = {}) {
   const env = ENVS.find((e) => e.id === envId);
   if (!env) throw new ActionError(404, `Unknown environment: ${envId}`);
@@ -77,7 +82,11 @@ async function deploy(envId, { confirm } = {}) {
   const runs = await execJson('gh', ['run', 'list', '--workflow', env.deploy?.workflow || 'deploy.yml',
     '--limit', String(config.deployRunLimit || 30),
     '--json', 'databaseId,status,conclusion,headBranch,createdAt,url,displayTitle']).catch(() => []);
-  const { active } = summarizeRuns(runs, env.id);
+  let { active } = summarizeRuns(runs, env.id);
+  const sent = lastDispatch.get(env.id);
+  if (!active && sent && Date.now() - sent < DISPATCH_LOCK_MS) {
+    active = { status: 'queued' };
+  }
 
   const state = await getState({ fresh: true });
   const envState = state.environments.find((e) => e.id === envId);
@@ -90,6 +99,7 @@ async function deploy(envId, { confirm } = {}) {
   // The workflow lives on main and checks out the environment branch itself
   const workflow = env.deploy.workflow;
   await exec('gh', ['workflow', 'run', workflow, '--ref', config.mainBranch, '-f', `environment=${env.id}`]);
+  lastDispatch.set(env.id, Date.now());
   invalidate();
   return { ok: true, message: `Started deploy to ${env.name} from ${env.branch}` };
 }
