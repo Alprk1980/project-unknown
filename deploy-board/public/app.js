@@ -1,17 +1,20 @@
 (() => {
   const $ = (sel) => document.querySelector(sel);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
   const REFRESH_MS = 30_000;
+  const TREE_ROWS = 60; // rows shown before "Show all"
   let state = null;
   let busy = false;
+  let treeExpanded = false;
+  let branchFilter = '';
 
   // ---------- helpers ----------
   function ago(iso) {
     if (!iso) return '—';
     const s = Math.round((Date.now() - new Date(iso)) / 1000);
     if (s < 60) return 'just now';
-    const units = [['d', 86400], ['h', 3600], ['m', 60]];
-    for (const [u, n] of units) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
+    for (const [u, n] of [['d', 86400], ['h', 3600], ['m', 60]]) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
     return 'just now';
   }
 
@@ -23,15 +26,18 @@
     setTimeout(() => el.remove(), kind === 'error' ? 7000 : 4500);
   }
 
-  function dialog({ title, body, ok = 'Confirm', danger = false, inputLabel = null, expected = null }) {
+  function dialog({ title, body, list = null, ok = 'Confirm', danger = false, inputLabel = null, expected = null }) {
     return new Promise((resolve) => {
       const d = $('#dialog');
       const form = $('#dialog-form');
       const input = $('#dialog-input');
       $('#dialog-title').textContent = title;
       $('#dialog-body').textContent = body;
+      const listEl = $('#dialog-list');
+      listEl.hidden = !list?.length;
+      listEl.innerHTML = (list || []).map((item) => `<li>${esc(item)}</li>`).join('');
       $('#dialog-ok').textContent = ok;
-      $('#dialog-ok').className = `btn ${danger ? 'danger' : ''}`;
+      $('#dialog-ok').className = `btn ${danger ? 'danger' : 'primary'}`;
       $('#dialog-input-wrap').hidden = !inputLabel;
       if (inputLabel) {
         $('#dialog-input-label').textContent = inputLabel;
@@ -95,6 +101,27 @@
     }
   }
 
+  const envById = (id) => state.config.environments.find((e) => e.id === id);
+
+  // ---------- JIRA tickets ----------
+  const SOURCE_LABEL = { branch: 'from the branch name', text: 'from the PR title or commit', placeholder: 'placeholder key (made up)' };
+
+  function ticketChip(t, { summary = false } = {}) {
+    if (!t) return '';
+    const title = `${t.key}${t.summary ? ` · ${t.summary}` : ''} — ${SOURCE_LABEL[t.source] || ''}`;
+    const inner = `<span class="ticket-key">${esc(t.key)}</span>${summary && t.summary ? `<span class="ticket-sum">${esc(t.summary)}</span>` : ''}`;
+    const cls = `ticket ${t.placeholder ? 'placeholder' : ''}`;
+    return t.url
+      ? `<a class="${cls}" href="${esc(t.url)}" target="_blank" rel="noopener" title="${esc(title)}">${inner}</a>`
+      : `<span class="${cls}" title="${esc(title)}">${inner}</span>`;
+  }
+
+  const ticketChips = (tickets, max = 4) => {
+    if (!tickets?.length) return '';
+    return tickets.slice(0, max).map((t) => ticketChip(t)).join('')
+      + (tickets.length > max ? `<span class="ref more" title="${esc(tickets.slice(max).map((t) => t.key).join(', '))}">+${tickets.length - max}</span>` : '');
+  };
+
   // ---------- actions ----------
   const approve = (pr) => act(() => api(`/api/prs/${pr.number}/approve`, {}));
 
@@ -104,8 +131,9 @@
     const ok = await dialog({
       title: `Merge #${pr.number} into ${pr.base}?`,
       body: needsTyping
-        ? `${pr.base} is the production lane. Type "${pr.base}" to confirm.`
+        ? `${pr.base} is production. Type "${pr.base}" to confirm.`
         : `Merges "${pr.title}" into ${pr.base} using ${state.config.mergeMethod}.`,
+      list: pr.ticket ? [`${pr.ticket.key}${pr.ticket.summary ? ` · ${pr.ticket.summary}` : ''}`] : null,
       ok: `Merge into ${pr.base}`,
       danger: needsTyping,
       inputLabel: needsTyping ? `Type "${pr.base}" to confirm` : null,
@@ -116,74 +144,122 @@
     await act(() => api(`/api/prs/${pr.number}/merge`, { confirm }));
   };
 
-  const promote = async (from, to, count) => {
+  const promote = async (from) => {
+    const env = state.environments.find((e) => e.branch === from);
+    const p = env.pendingPromotion;
     const ok = await dialog({
-      title: `Promote ${from} → ${to}?`,
-      body: `Opens a PR from ${from} into ${to} with ${count} commit${count === 1 ? '' : 's'}. It still needs approval before it can merge.`,
+      title: `Promote ${from} → ${p.to}?`,
+      body: `Opens a PR from ${from} into ${p.to}: ${plural(p.changes, 'change')} (${plural(p.count, 'commit')} including merges). `
+        + `It still needs approval before it can merge.${p.tickets.length ? ' Tickets going:' : ''}`,
+      list: p.tickets.map((t) => `${t.key}${t.summary ? ` · ${t.summary}` : ''}`),
       ok: 'Open promotion PR',
     });
     if (!ok) return;
-    await act(() => api('/api/promote', { from, to }));
+    await act(() => api('/api/promote', { from, to: p.to }));
   };
 
-  // ---------- render ----------
+  // ---------- hero ----------
+  function renderStats() {
+    const c = state.counts;
+    const last = state.lastEnv.branch;
+    const tiles = [
+      [c.ticketsInFlight, 'Tickets in flight', false],
+      [c.openPrs, 'Open PRs', false],
+      [c.mergeable, 'Ready to merge', c.mergeable > 0],
+      [c.waitingForLast, `Waiting for ${last}`, c.waitingForLast > 0],
+    ];
+    $('#stats').innerHTML = tiles.map(([v, k, hot]) => `<div class="stat-tile ${hot ? 'hot' : ''}"><div class="v">${v}</div><div class="k">${esc(k)}</div></div>`).join('');
+  }
+
+  // ---------- pipeline ----------
   function renderPipeline() {
     const envs = state.environments;
+    $('#pipeline-sub').textContent = `One gate at a time · ${envs.map((e) => e.branch).join(' → ')}`;
     const parts = [];
     envs.forEach((env, i) => {
-      const p = env.pendingPromotion;
-      const nextName = p?.toName;
-      const pr = p?.pr;
-      const promoBlock = !p
-        ? `<div class="promo"><span class="muted small">Final stage</span></div>`
-        : pr
-          ? `<div class="promo ready">
-               <div><div class="small"><b>Promotion PR #${pr.number}</b> → ${esc(p.to)}</div>
-               <div class="small muted">${p.count} commit${p.count === 1 ? '' : 's'} · ${approvalChip(pr)}</div></div>
-               <a class="btn ghost sm" href="${esc(pr.url)}" target="_blank" rel="noopener">View PR</a>
-             </div>`
-          : `<div class="promo ${p.count ? 'ready' : ''}">
-               <div><div class="small"><b>${p.count}</b> commit${p.count === 1 ? '' : 's'} waiting for ${esc(nextName)}</div>
-               <div class="small muted">${p.count ? 'Ready to promote' : 'Nothing to promote'}</div></div>
-               <button class="btn sm" data-promote="${esc(env.branch)}|${esc(p.to)}|${p.count}" ${p.count ? '' : 'disabled'}>Promote</button>
-             </div>`;
-
-      const lastMerge = env.lastMerge
-        ? `<div class="value small">#${env.lastMerge.number}</div><div class="small muted">${ago(env.lastMerge.mergedAt)}</div>`
-        : `<div class="value small muted">None yet</div>`;
-
-      parts.push(`
-        <article class="env" style="--env-color: var(--${env.id})">
-          <div class="env-top">
-            <div class="env-name"><strong>${esc(env.name)}</strong></div>
-            <span class="env-tag">${esc(env.branch)}</span>
-          </div>
-          ${env.exists && env.head ? `
-            <div class="env-head">
-              <div class="subject" title="${esc(env.head.subject)}">${esc(env.head.subject)}</div>
-              <div class="small muted"><span class="mono">${esc(env.head.sha)}</span> · ${esc(env.head.author)} · ${ago(env.head.date)}</div>
-            </div>` : `<div class="muted">Branch <span class="mono">${esc(env.branch)}</span> does not exist on origin yet.</div>`}
-          <div class="env-stats">
-            <div class="stat"><div class="label">Last merge</div>${lastMerge}</div>
-            <div class="stat"><div class="label">Branches here</div>
-              <div class="value">${state.branches.filter((b) => b.envs.includes(env.id)).length}</div>
-              <div class="small muted">of ${state.branches.length} tracked</div></div>
-          </div>
-          <div class="env-foot">${promoBlock}</div>
-        </article>`);
+      parts.push(envCard(env));
       if (i < envs.length - 1) {
-        parts.push(`<div class="flow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>`);
+        const waiting = env.pendingPromotion?.changes || 0;
+        parts.push(`<div class="flow ${waiting ? 'live' : ''}" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+          ${waiting ? `<span class="flow-count">${waiting}</span>` : ''}
+        </div>`);
       }
     });
     $('#pipeline').innerHTML = parts.join('');
   }
 
+  function envCard(env) {
+    const p = env.pendingPromotion;
+    const head = env.exists && env.head
+      ? `<div class="env-head">
+           <div class="subject" title="${esc(env.head.subject)}">${esc(env.head.subject)}</div>
+           <div class="small muted"><span class="mono">${esc(env.head.sha)}</span> · ${esc(env.head.author)} · ${ago(env.head.date)}</div>
+         </div>`
+      : `<div class="muted">Branch <span class="mono">${esc(env.branch)}</span> does not exist on origin yet.</div>`;
+
+    const last = env.lastChange
+      ? `<div class="value small">${ago(env.lastChange.date)}</div><div class="small muted clip" title="${esc(env.lastChange.subject)}">${esc(env.lastChange.kind)}</div>`
+      : `<div class="value small muted">None yet</div>`;
+
+    const tickets = env.ticketsHere.length
+      ? `<div class="refs">${ticketChips(env.ticketsHere, 5)}</div>`
+      : `<div class="small muted">No tickets here yet</div>`;
+
+    return `
+      <article class="env" style="--env-color: var(--${env.id})">
+        <div class="env-top">
+          <div class="env-name"><strong>${esc(env.name)}</strong></div>
+          <span class="env-tag">${esc(env.branch)}</span>
+        </div>
+        ${head}
+        <div class="env-stats">
+          <div class="stat"><div class="label">Last change</div>${last}</div>
+          <div class="stat"><div class="label">Tickets here</div>
+            <div class="value">${env.ticketsHere.length}</div>
+            <div class="small muted">${plural(env.branchesHere, 'branch', 'branches')}${env.partialHere ? ` · ${env.partialHere} partly` : ''}</div></div>
+        </div>
+        ${tickets}
+        <div class="small muted mono">${plural(env.aheadOfMain, 'commit')} ahead of ${esc(state.config.mainBranch)}</div>
+        <div class="env-foot">${promoBlock(env, p)}</div>
+      </article>`;
+  }
+
+  function promoBlock(env, p) {
+    if (!p) return `<div class="promo"><span class="label muted" style="font-size:10px">Final stage</span></div>`;
+    const commitList = p.commits.length
+      ? `<details class="promo-commits"><summary>Show ${plural(p.shown, 'change')}${p.changes > p.shown ? ` of ${p.changes}` : ''}</summary>
+           <ul>${p.commits.map((c) => `<li><span class="mono">${esc(c.short)}</span> ${esc(c.subject)}</li>`).join('')}</ul>
+         </details>`
+      : '';
+    const tickets = p.tickets.length ? `<div class="refs">${ticketChips(p.tickets)}</div>` : '';
+    if (p.pr) {
+      return `<div class="promo ready">
+        <div class="promo-row">
+          <div><div class="small"><b>Promotion PR #${p.pr.number}</b> → ${esc(p.to)}</div>
+          <div class="small muted">${plural(p.tickets.length, 'ticket')} · ${approvalChip(p.pr)}</div></div>
+          <a class="btn ghost sm" href="${esc(p.pr.url)}" target="_blank" rel="noopener">View PR</a>
+        </div>
+        ${tickets}${commitList}
+      </div>`;
+    }
+    return `<div class="promo ${p.changes ? 'ready' : ''}">
+      <div class="promo-row">
+        <div><div class="small"><b>${plural(p.tickets.length, 'ticket')}</b> waiting for ${esc(p.toName)}</div>
+        <div class="small muted">${p.changes ? `${plural(p.changes, 'change')} · ${plural(p.count, 'commit')} incl. merges` : 'Nothing to promote'}</div></div>
+        <button class="btn primary sm" data-promote="${esc(env.branch)}" ${p.count ? '' : 'disabled'}>Promote</button>
+      </div>
+      ${tickets}${commitList}
+    </div>`;
+  }
+
+  // ---------- pull requests ----------
   function approvalChip(pr) {
     const n = pr.approvals.approvers.length;
     const need = state.config.requiredApprovals;
     if (pr.approvals.changesRequested.length) return `<span class="chip bad">Changes requested</span>`;
     return n >= need
-      ? `<span class="chip ok">${n} approval${n === 1 ? '' : 's'}</span>`
+      ? `<span class="chip ok" title="${esc(pr.approvals.approvers.join(', '))}">${plural(n, 'approval')}</span>`
       : `<span class="chip warn">${n}/${need} approvals</span>`;
   }
 
@@ -201,80 +277,229 @@
       $('#prs').innerHTML = `<div class="empty">No open pull requests.</div>`;
       return;
     }
-    // ready first, then blocked, promotions float up within each group
     const sorted = [...prs].sort((a, b) => (b.canMerge - a.canMerge) || (b.kind === 'promotion') - (a.kind === 'promotion'));
     $('#prs').innerHTML = sorted.map((pr) => {
       const blockers = pr.blockers.length
-        ? `<div class="blockers">${pr.blockers.map((b) => `<span class="chip warn plain">${esc(b)}</span>`).join('')}</div>`
+        ? `<div class="blockers">${pr.blockers.map((b) => `<span class="chip warn">${esc(b)}</span>`).join('')}</div>`
         : '';
-      const kindChip = pr.kind === 'promotion' ? `<span class="chip info">Promotion</span>` : '';
-      const mergeBtn = `<button class="btn good sm" data-merge="${pr.number}" ${pr.canMerge ? '' : 'disabled'}>Merge</button>`;
-      const approveBtn = `<button class="btn ghost sm" data-approve="${pr.number}" ${pr.isDraft ? 'disabled' : ''}>Approve</button>`;
       return `
         <article class="pr ${pr.canMerge ? 'ready' : 'blocked'} ${pr.kind}">
-          <div class="pr-body" style="min-width:0">
+          <div style="min-width:0">
+            <div class="pr-top">${pr.ticket ? ticketChip(pr.ticket, { summary: true }) : ''}${pr.kind === 'promotion' ? '<span class="chip info">Promotion</span>' : ''}</div>
             <div class="pr-title"><a href="${esc(pr.url)}" target="_blank" rel="noopener">#${pr.number} ${esc(pr.title)}</a></div>
             <div class="pr-meta">
-              ${kindChip}
               <span class="route"><b>${esc(pr.head)}</b> → ${esc(pr.base)}</span>
               <span class="small muted">${esc(pr.author)} · ${ago(pr.updatedAt)}</span>
-              ${pr.isDraft ? '<span class="chip plain">Draft</span>' : ''}
+              ${pr.isDraft ? '<span class="chip">Draft</span>' : ''}
               ${approvalChip(pr)} ${checksChip(pr.checks)}
             </div>
             ${blockers}
           </div>
-          <div class="pr-actions">${approveBtn}${mergeBtn}</div>
+          <div class="pr-actions">
+            <button class="btn ghost sm" data-approve="${pr.number}" ${pr.isDraft ? 'disabled' : ''}>Approve</button>
+            <button class="btn good sm" data-merge="${pr.number}" ${pr.canMerge ? '' : 'disabled'}>Merge</button>
+          </div>
         </article>`;
     }).join('');
   }
 
-  function renderBranches() {
-    const envs = state.config.environments;
-    $('#branches-count').textContent = `${state.counts.branches} feature branch${state.counts.branches === 1 ? '' : 'es'}`;
-    const rows = state.branches.map((b) => {
-      const dots = envs.map((e) => `<td class="center"><span class="dot ${b.envs.includes(e.id) ? `on ${e.id}` : ''}" title="${b.envs.includes(e.id) ? `On ${e.branch}` : `Not on ${e.branch}`}">✓</span></td>`).join('');
-      const pr = b.pr ? `<a href="${esc(b.pr.url)}" target="_blank" rel="noopener">#${b.pr.number} → ${esc(b.pr.base)}</a>` : '<span class="muted">—</span>';
-      const stageChip = b.stage === 'unmerged'
-        ? `<span class="chip warn plain" style="margin-left:8px">not in any env</span>` : '';
-      return `<tr>
-        <td><div class="branch-name" title="${esc(b.name)}">${esc(b.name)}</div></td>
-        <td class="small"><span class="ahead">+${b.ahead}</span> <span class="behind">−${b.behind}</span></td>
-        ${dots}
-        <td class="small">${pr}${stageChip}</td>
-        <td class="small muted" title="${esc(b.subject)}">${esc(b.author)} · ${ago(b.date)}</td>
-      </tr>`;
-    }).join('');
-    const headers = envs.map((e) => `<th class="center">${esc(e.branch)}</th>`).join('');
-    document.querySelector('#branches thead tr').innerHTML = `<th>Branch</th><th>vs ${esc(state.config.mainBranch)}</th>${headers}<th>Open PR</th><th>Last commit</th>`;
-    $('#branches tbody').innerHTML = rows || `<tr><td colspan="${5 + envs.length}"><div class="empty">No feature branches.</div></td></tr>`;
+  // ---------- tree ----------
+  function renderLegend() {
+    const envs = state.config.environments.slice().reverse();
+    const items = [
+      ...envs.map((e) => [`tone-${e.id}`, `On ${e.branch}`, `background: var(--${e.id})`]),
+      ['tone-main', `Only on ${state.config.mainBranch}`, ''],
+      ['tone-none', 'Not deployed', ''],
+    ];
+    $('#tree-legend').innerHTML = items.map(([cls, label, style]) => `<span><i class="${cls}" style="${style}"></i>${esc(label)}</span>`).join('');
   }
 
-  function renderActivity() {
-    $('#activity-count').textContent = `${state.activity.length} most recent`;
-    if (!state.activity.length) {
-      $('#activity').innerHTML = `<li><span></span><span class="muted">No merges yet.</span><span></span></li>`;
+  function renderTree() {
+    renderLegend();
+    const all = state.graph.commits;
+    if (!all.length) {
+      $('#tree').innerHTML = `<div class="empty">No commits.</div>`;
       return;
     }
-    $('#activity').innerHTML = state.activity.map((a) => {
-      const node = a.kind === 'promotion' ? `promo ${a.base}` : a.base;
-      return `<li>
-        <span class="node ${esc(node)}"></span>
-        <div style="min-width:0">
-          <a href="${esc(a.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;font-weight:550">#${a.number} ${esc(a.title)}</a>
-          <div class="small muted"><span class="route">${esc(a.head)} → <b>${esc(a.base)}</b></span> · ${esc(a.author)}</div>
-        </div>
-        <span class="time" title="${esc(a.mergedAt)}">${ago(a.mergedAt)}</span>
-      </li>`;
+    const rows = treeExpanded ? all : all.slice(0, TREE_ROWS);
+    const ROW = 36;
+    const LANE = 16;
+    const PAD = 16;
+    const lanesUsed = Math.max(1, ...rows.map((c) => c.lane + 1), ...rows.flatMap((c) => c.edges.map((e) => e.via + 1)));
+    const width = PAD * 2 + (lanesUsed - 1) * LANE;
+    const height = rows.length * ROW;
+    const x = (lane) => PAD + lane * LANE;
+    const y = (row) => ROW / 2 + row * ROW;
+    const byRow = new Map(all.map((c) => [c.row, c]));
+    const half = ROW / 2;
+    const toneVar = (tone) => (tone === 'main' || tone === 'none' ? `var(--tone-${tone})` : `var(--${tone})`);
+
+    const curve = (x1, y1, x2, y2) => `C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`;
+    const paths = [];
+    for (const c of rows) {
+      for (const e of c.edges) {
+        const x1 = x(c.lane);
+        const y1 = y(c.row);
+        const xv = x(e.via);
+        const visible = e.parentRow !== null && e.parentRow < rows.length;
+        const parent = visible ? byRow.get(e.parentRow) : null;
+        let d = `M ${x1} ${y1} `;
+        if (!visible) {
+          // Parent is further down or outside the window: leave the bottom in the travel lane
+          d += xv === x1 ? `L ${xv} ${height}` : `${curve(x1, y1, xv, y1 + half)} L ${xv} ${height}`;
+        } else {
+          const x2 = x(parent.lane);
+          const y2 = y(parent.row);
+          if (e.parentRow - c.row <= 1) d += curve(x1, y1, x2, y2);
+          else {
+            d += xv === x1 ? `L ${xv} ${y2 - half} ` : `${curve(x1, y1, xv, y1 + half)} L ${xv} ${y2 - half} `;
+            d += xv === x2 ? `L ${x2} ${y2}` : curve(xv, y2 - half, x2, y2);
+          }
+        }
+        paths.push(`<path class="edge tone-${c.tone}" d="${d}" stroke="${toneVar(c.tone)}" />`);
+      }
+    }
+    const nodes = rows.map((c) => {
+      const plain = c.tone === 'main' || c.tone === 'none';
+      if (c.merge) return `<circle class="node merge tone-${c.tone}" cx="${x(c.lane)}" cy="${y(c.row)}" r="4.5" stroke="${toneVar(c.tone)}" />`;
+      return plain
+        ? `<circle class="node tone-${c.tone}" cx="${x(c.lane)}" cy="${y(c.row)}" r="4.5" />`
+        : `<circle class="node tone-${c.tone}" cx="${x(c.lane)}" cy="${y(c.row)}" r="5" fill="${toneVar(c.tone)}" stroke="none" />`;
     }).join('');
+
+    const envs = state.config.environments;
+    const list = rows.map((c) => {
+      const refs = c.refs.map((r) => {
+        const env = envs.find((e) => e.branch === r);
+        if (env) return `<span class="ref env" style="--env-color: var(--${env.id})">${esc(r)}</span>`;
+        return `<span class="ref ${r === state.config.mainBranch ? 'main' : ''}">${esc(r)}</span>`;
+      }).join('');
+      const ticket = c.ticket && c.refs.length ? ticketChip(c.ticket) : '';
+      const pips = envs.map((e) => `<i class="pip ${c.inEnvs.includes(e.id) ? `on ${e.id}` : ''}" title="${c.inEnvs.includes(e.id) ? 'On' : 'Not on'} ${esc(e.branch)}"></i>`).join('');
+      return `<div class="tree-row ${c.merge ? 'is-merge' : ''}" data-refs="${esc(c.refs.join(' '))}" style="height:${ROW}px">
+        <div class="tree-msg">${ticket}${refs}<span class="tree-subject" title="${esc(c.subject)}">${esc(c.subject)}</span></div>
+        <div class="pips" aria-label="Environments">${pips}</div>
+        <span class="muted tree-sha">${esc(c.short)}</span>
+        <span class="muted tree-when">${ago(c.date)}</span>
+      </div>`;
+    }).join('');
+
+    const more = all.length > TREE_ROWS
+      ? `<button class="btn ghost sm" data-tree-toggle>${treeExpanded ? 'Show fewer' : `Show all ${all.length}`}</button>`
+      : '';
+
+    $('#tree').innerHTML = `
+      <div class="tree-head" style="padding-left:${width + 12}px">
+        <span>Commit</span>
+        <span class="pips head">${envs.map((e) => `<b>${esc(e.branch)}</b>`).join('')}</span>
+        <span class="tree-sha">SHA</span><span class="tree-when">When</span>
+      </div>
+      <div class="tree-body">
+        <svg class="tree-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">
+          <g>${paths.join('')}</g>
+          <g>${nodes}</g>
+        </svg>
+        <div class="tree-rows" style="margin-left:${width + 12}px">${list}</div>
+      </div>
+      <div class="tree-foot">
+        <span>${rows.length} of ${all.length} commits${all.length >= state.graph.limit ? ` (newest ${state.graph.limit})` : ''} · ${plural(lanesUsed, 'lane')}</span>
+        ${more}
+      </div>`;
+  }
+
+  function focusBranchInTree(name) {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) => r.dataset.refs.split(' ').includes(name));
+    if (!row) {
+      if (!treeExpanded && state.graph.commits.some((c) => c.refs.includes(name))) {
+        treeExpanded = true;
+        renderTree();
+        return focusBranchInTree(name);
+      }
+      toast(`${name} is not in the newest ${state.graph.limit} commits`);
+      return;
+    }
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.remove('flash');
+    void row.offsetWidth; // restart the animation
+    row.classList.add('flash');
+  }
+
+  // ---------- branches ----------
+  function placementCell(b, env) {
+    const p = b.placement[env.id];
+    if (p.state === 'on') return `<span class="dot on ${env.id}" title="All of ${esc(b.name)} is on ${esc(env.branch)}">✓</span>`;
+    if (p.state === 'partial') {
+      return `<span class="dot partial" style="--env-color: var(--${env.id})" title="${plural(p.missing, 'commit')} not on ${esc(env.branch)} yet">${p.missing}</span>`;
+    }
+    return `<span class="dot" title="Not on ${esc(env.branch)}"></span>`;
+  }
+
+  function stageChip(b) {
+    if (b.stage === 'unmerged') return `<span class="chip warn">Not in any env</span>`;
+    if (b.stage === 'partial') return `<span class="chip warn">Partly deployed</span>`;
+    const env = envById(b.stage);
+    return `<span class="chip stage" style="--env-color: var(--${env.id})">Furthest: ${esc(env.branch)}</span>`;
+  }
+
+  function renderBranches() {
+    const envs = state.config.environments;
+    const filter = branchFilter.trim().toLowerCase();
+    const matches = (b) => !filter || [b.name, b.ticket?.key, b.ticket?.summary].some((v) => v && v.toLowerCase().includes(filter));
+    const shown = state.branches.filter(matches);
+    $('#branches-count').textContent = filter
+      ? `${shown.length} of ${state.counts.branches}`
+      : `${state.counts.branches} branches · ${state.counts.unmerged} not in any env`;
+    document.querySelector('#branches thead tr').innerHTML = `<th>Ticket</th><th>Branch</th><th>vs ${esc(state.config.mainBranch)}</th>`
+      + envs.map((e) => `<th class="center">${esc(e.branch)}</th>`).join('')
+      + '<th>Status</th><th>Open PR</th><th>Last commit</th>';
+    const rows = shown.map((b) => `<tr>
+        <td class="ticket-cell">${b.ticket ? ticketChip(b.ticket, { summary: true }) : '<span class="muted small">No ticket</span>'}</td>
+        <td><button class="branch-name linkish" data-focus="${esc(b.name)}" title="Show ${esc(b.name)} in the tree">${esc(b.name)}</button></td>
+        <td><span class="ahead">+${b.ahead}</span> <span class="behind">−${b.behind}</span></td>
+        ${envs.map((e) => `<td class="center">${placementCell(b, e)}</td>`).join('')}
+        <td>${stageChip(b)}</td>
+        <td class="small">${b.pr ? `<a href="${esc(b.pr.url)}" target="_blank" rel="noopener">#${b.pr.number} → ${esc(b.pr.base)}</a>` : '<span class="muted">—</span>'}</td>
+        <td class="small muted" title="${esc(b.subject)}">${esc(b.author)} · ${ago(b.date)}</td>
+      </tr>`).join('');
+    $('#branches tbody').innerHTML = rows
+      || `<tr><td colspan="${7 + envs.length}"><div class="empty">${filter ? 'Nothing matches.' : 'No feature branches.'}</div></td></tr>`;
+  }
+
+  // ---------- history ----------
+  function renderHistory() {
+    const h = state.history;
+    $('#history-count').textContent = `${h.length} most recent · ${state.environments.filter((e) => e.exists).length} environments`;
+    if (!h.length) {
+      $('#history').innerHTML = `<li><span></span><span class="muted">Nothing has landed yet.</span><span></span></li>`;
+      return;
+    }
+    $('#history').innerHTML = h.map((e) => `<li>
+        <span class="node ${esc(e.env)} ${e.kind === 'promotion' ? 'promo' : ''}"></span>
+        <div style="min-width:0">
+          <div class="log-line"><span class="env-tag inline" style="--env-color: var(--${esc(e.env)})">${esc(e.branch)}</span>
+            <span class="kind">${esc(e.kind)}</span>${ticketChips(e.tickets)}<span class="log-subject">${esc(e.subject)}</span></div>
+          <div class="small muted"><span class="mono">${esc(e.short)}</span> · ${esc(e.author)}${e.mergedBranch ? ` · from ${esc(e.mergedBranch)}` : ''}${e.pr ? ` · PR #${e.pr}` : ''}</div>
+        </div>
+        <span class="time" title="${esc(e.date)}">${ago(e.date)}</span>
+      </li>`).join('');
   }
 
   function render() {
-    $('#repo').innerHTML = `<a href="${esc(state.repoUrl)}" target="_blank" rel="noopener" style="color:inherit">${esc(state.repo)}</a> ·${state.config.environments.map((e) => e.branch).join(' → ')}`;
+    const chain = state.config.environments.map((e) => e.branch).join(' → ');
+    $('#chain').textContent = chain;
+    const placeholder = state.counts.placeholderTickets
+      ? `<span class="sep">·</span><span title="Ticket keys come from config.jira.branchTickets">${state.counts.placeholderTickets} placeholder tickets</span>`
+      : '';
+    $('#repo').innerHTML = `<a href="${esc(state.repoUrl)}" target="_blank" rel="noopener">${esc(state.repo)}</a>`
+      + `<span class="sep">·</span>${esc(state.config.requiredApprovals)} approval per gate`
+      + placeholder;
     $('#updated').textContent = `Updated ${new Date(state.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · ${state.durationMs} ms`;
+    renderStats();
     renderPipeline();
     renderPRs();
+    renderTree();
     renderBranches();
-    renderActivity();
+    renderHistory();
   }
 
   // ---------- events ----------
@@ -283,19 +508,22 @@
     if (!t || t.disabled) return;
     if (t.dataset.approve) return approve(state.pullRequests.find((p) => p.number === Number(t.dataset.approve)));
     if (t.dataset.merge) return merge(state.pullRequests.find((p) => p.number === Number(t.dataset.merge)));
-    if (t.dataset.promote) {
-      const [from, to, count] = t.dataset.promote.split('|');
-      return promote(from, to, Number(count));
-    }
+    if (t.dataset.promote) return promote(t.dataset.promote);
+    if (t.dataset.focus) return focusBranchInTree(t.dataset.focus);
+    if ('treeToggle' in t.dataset) { treeExpanded = !treeExpanded; renderTree(); }
   });
   $('#refresh').addEventListener('click', () => load({ fresh: true }));
+  $('#branch-filter').addEventListener('input', (e) => { branchFilter = e.target.value; if (state) renderBranches(); });
 
   async function load({ fresh = false } = {}) {
+    document.body.classList.add('refreshing');
     try {
       state = await api(`/api/state${fresh ? '?fresh=1' : ''}`);
       render();
     } catch (err) {
       toast(`Could not load state: ${err.message}`, 'error');
+    } finally {
+      if (!busy) document.body.classList.remove('refreshing');
     }
   }
 

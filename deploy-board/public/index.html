@@ -3,22 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
   <title>Deploy board</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23000'/%3E%3Cpath d='M8 2l6 6-6 6-6-6z' fill='%2300d7ff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo" aria-hidden="true"></span>
-      <div>
-        <h1>Deploy board</h1>
-        <p id="repo" class="muted">Loading…</p>
+  <header class="hero">
+    <div class="hero-top">
+      <p class="eyebrow">CI <span class="muted">·</span> Release flow <span class="muted">·</span> <span id="chain">tst → uat → prd</span></p>
+      <div class="hero-actions">
+        <span id="updated" class="updated"></span>
+        <button id="refresh" class="btn ghost sm" type="button">Refresh</button>
       </div>
     </div>
-    <div class="top-actions">
-      <span id="updated" class="muted small"></span>
-      <button id="refresh" class="btn ghost" type="button">Refresh</button>
+    <div class="hero-main">
+      <div>
+        <h1>Deploy board</h1>
+        <p class="lede">Every change starts as a JIRA ticket on a branch, then moves one gate at a time: into test, through UAT, out to production. Each step needs an approved pull request.</p>
+        <p id="repo" class="repo-line muted">Loading…</p>
+      </div>
+      <div id="stats" class="stats" aria-label="Summary"></div>
     </div>
   </header>
 
@@ -26,7 +31,7 @@
     <section class="card-section" aria-labelledby="pipeline-title">
       <div class="section-head">
         <h2 id="pipeline-title">Pipeline</h2>
-        <span class="muted small">Promote one step at a time: tst → uat → prd</span>
+        <span id="pipeline-sub" class="section-meta"></span>
       </div>
       <div id="pipeline" class="pipeline"><div class="skeleton tall"></div></div>
     </section>
@@ -34,40 +39,41 @@
     <section class="card-section" aria-labelledby="prs-title">
       <div class="section-head">
         <h2 id="prs-title">Pull requests</h2>
-        <span id="prs-count" class="muted small"></span>
+        <span id="prs-count" class="section-meta"></span>
       </div>
       <div id="prs" class="pr-list"><div class="skeleton"></div></div>
+    </section>
+
+    <section class="card-section" aria-labelledby="tree-title">
+      <div class="section-head">
+        <h2 id="tree-title">Tree</h2>
+        <div id="tree-legend" class="legend"></div>
+      </div>
+      <div id="tree" class="tree"><div class="skeleton tall"></div></div>
     </section>
 
     <section class="card-section" aria-labelledby="branches-title">
       <div class="section-head">
         <h2 id="branches-title">Branches</h2>
-        <span id="branches-count" class="muted small"></span>
+        <div class="head-tools">
+          <span id="branches-count" class="section-meta"></span>
+          <input id="branch-filter" class="filter" type="search" placeholder="Filter branch or ticket" aria-label="Filter branches or tickets" autocomplete="off" spellcheck="false">
+        </div>
       </div>
       <div class="table-wrap">
         <table id="branches" class="matrix">
-          <thead>
-            <tr>
-              <th>Branch</th>
-              <th>vs main</th>
-              <th class="center">tst</th>
-              <th class="center">uat</th>
-              <th class="center">prd</th>
-              <th>Open PR</th>
-              <th>Last commit</th>
-            </tr>
-          </thead>
-          <tbody><tr><td colspan="7"><div class="skeleton"></div></td></tr></tbody>
+          <thead><tr></tr></thead>
+          <tbody><tr><td><div class="skeleton"></div></td></tr></tbody>
         </table>
       </div>
     </section>
 
-    <section class="card-section" aria-labelledby="activity-title">
+    <section class="card-section" aria-labelledby="history-title">
       <div class="section-head">
-        <h2 id="activity-title">Recent merges</h2>
-        <span id="activity-count" class="muted small"></span>
+        <h2 id="history-title">Environment log</h2>
+        <span id="history-count" class="section-meta"></span>
       </div>
-      <ol id="activity" class="timeline"><li class="skeleton"></li></ol>
+      <ol id="history" class="timeline"><li class="skeleton"></li></ol>
     </section>
   </main>
 
@@ -75,13 +81,14 @@
     <form id="dialog-form" class="dialog-card" method="dialog">
       <h3 id="dialog-title"></h3>
       <p id="dialog-body" class="muted"></p>
+      <ul id="dialog-list" class="dialog-list" hidden></ul>
       <label id="dialog-input-wrap" hidden>
         <span id="dialog-input-label" class="small"></span>
         <input id="dialog-input" autocomplete="off" spellcheck="false">
       </label>
       <div class="dialog-actions">
         <button type="button" class="btn ghost" id="dialog-cancel">Cancel</button>
-        <button type="submit" class="btn" id="dialog-ok">Confirm</button>
+        <button type="submit" class="btn primary" id="dialog-ok">Confirm</button>
       </div>
     </form>
   </div>

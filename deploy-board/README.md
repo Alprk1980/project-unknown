@@ -3,12 +3,23 @@
 A process-first board for promoting work through three long-lived branches:
 
 ```
-feature/* → tst → uat → prd
+JIRA ticket → feature branch → tst → uat → prd
 ```
 
-It shows every branch, which environment branch already contains it, open PRs with
-their approval and check status, and what is waiting to be promoted. Approvals,
-merges and promotion PRs all go through GitHub as you (via the `gh` CLI).
+It shows:
+
+- **Pipeline:** each environment's head, last change, the tickets on it, and exactly which
+  tickets and commits the next promotion would carry.
+- **Pull requests:** approval and check status, with every reason a PR cannot merge yet.
+- **Tree:** a `git log --graph` view of all branches. Each commit is coloured by the
+  furthest environment it has reached (prd blue, uat white, tst grey), with a tst/uat/prd
+  column on every row.
+- **Branches:** every feature branch with its ticket and whether it is fully on, partly on
+  (newer commits not yet merged), or not on each environment.
+- **Environment log:** what landed on each environment (merges, promotions, pushes), with
+  the tickets each one brought in.
+
+Approvals, merges and promotion PRs all go through GitHub as you (via the `gh` CLI).
 
 ## Run
 
@@ -22,17 +33,57 @@ npm run check       # syntax checks + unit tests
 
 Set `PORT` to override the port. The server binds to `127.0.0.1` only.
 
+## Access token
+
+The board can approve and merge as you, so every page and API call needs a token.
+On first start the server writes one to `deploy-board/.token` (mode 600, git-ignored),
+or set `DEPLOY_BOARD_TOKEN` instead.
+
+Open `http://127.0.0.1:4680/?token=<token>` once: it sets a 30-day cookie and removes the
+token from the address bar. Scripts can send it as an `X-Deploy-Token` header.
+To rotate it, delete `.token` and restart.
+
+## Reach it from other devices (Tailscale)
+
+```sh
+tailscale serve --bg --https=8443 http://127.0.0.1:4680   # tailnet only
+tailscale serve --https=8443 off                          # stop sharing
+```
+
+Then open `https://<this-machine>.<tailnet>.ts.net:8443/?token=<token>` on any device on
+your tailnet.
+
+## JIRA tickets
+
+Each branch, PR, tree tip and log entry shows the ticket that triggered it. The key is
+taken from, in order:
+
+1. the branch name, e.g. `feature/DEP-123-login-limits`
+2. the PR title or commit subject, e.g. `DEP-123: limit logins`
+3. `jira.branchTickets` in `config.json`
+
+Promotions list every ticket they carry, worked out from git ancestry.
+
+**The `DEP-1xx` keys and summaries in `config.json` are made up** for the demo branches.
+They are drawn with a dashed border so nobody mistakes them for real tickets. Once real
+branches carry real keys, delete `branchTickets` and `tickets`. Set `jira.baseUrl` (for
+example `https://yourco.atlassian.net/browse/`) to make the keys clickable.
+
 ## Configure
 
 `config.json`:
 
-| key                 | meaning                                                         |
-|---------------------|-----------------------------------------------------------------|
-| `mainBranch`        | the branch feature work starts from (`main`)                    |
-| `environments`      | ordered promotion chain; each step may only move one place along |
-| `requiredApprovals` | approvals (from people other than the author) before a merge    |
-| `mergeMethod`       | `merge`, `squash` or `rebase` for `gh pr merge`                  |
-| `confirmMerge`      | on an environment: the user must type the branch name to merge   |
+| key                  | meaning                                                          |
+|----------------------|------------------------------------------------------------------|
+| `mainBranch`         | the branch feature work starts from (`main`)                     |
+| `environments`       | ordered promotion chain; each step may only move one place along |
+| `requiredApprovals`  | approvals (from people other than the author) before a merge     |
+| `mergeMethod`        | `merge`, `squash` or `rebase` for `gh pr merge`                   |
+| `confirmMerge`       | on an environment: the user must type the branch name to merge    |
+| `jira.baseUrl`       | ticket link prefix; `null` shows keys without links               |
+| `jira.keyPattern`    | regex for a ticket key (default `[A-Z][A-Z0-9]+-\d+`)             |
+| `jira.branchTickets` | branch → key fallback (placeholder data today)                    |
+| `jira.tickets`       | key → summary shown next to the key                               |
 
 ## Rules the board enforces
 
@@ -46,6 +97,12 @@ Set `PORT` to override the port. The server binds to `127.0.0.1` only.
 
 ## Data
 
-Nothing is stored locally. State is rebuilt from `git` (remote refs, `branch --merged`,
-`rev-list` counts) and `gh` (open PRs, reviews, checks, recent merges). The board caches
-for 15 seconds; **Refresh** forces a re-fetch, and the page re-polls every 30 seconds.
+Nothing is stored locally. State is rebuilt from `git` (remote refs, `rev-list` counts,
+first-parent history of each environment, the newest 200 commits for the tree) and `gh`
+(open PRs, reviews, checks). The board caches for 15 seconds; **Refresh** forces a
+re-fetch, and the page re-polls every 30 seconds.
+
+## Look
+
+Black, white and electric blue (`#00d7ff`), set in Aptos and Aptos Mono. Aptos ships with
+Microsoft 365. On machines without it, the page falls back to Segoe UI or the system font.
