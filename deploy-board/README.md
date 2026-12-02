@@ -124,6 +124,15 @@ the tickets and their summaries come from the simulated JIRA instead.
 | `jira.branchTickets` | branch → key fallback, shown as a placeholder                     |
 | `jira.tickets`       | key → summary shown next to the key                               |
 
+## Views and shortcuts
+
+- **Hide live** (on by default, remembered per browser) hides work already on the last
+  lane: those branches leave the Branches table, their tickets leave the earlier lanes'
+  cards, and log entries that only carried live tickets are hidden. The Production card
+  still shows what is live, and every hidden count is shown. The tree is never filtered.
+- Each section collapses from its heading.
+- Keys: **R** refresh, **L** toggle Hide live, **/** filter branches, **Esc** leave the filter.
+
 ## Rules the board enforces
 
 - **Merge** is blocked (in the UI and on the server) until the PR has:

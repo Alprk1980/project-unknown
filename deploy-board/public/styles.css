@@ -463,3 +463,6 @@ body { min-width: 1024px; }
 .jira-main .ticket-sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sim-badge { font: 600 9.5px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #000; background: var(--blue);
   padding: 1px 6px; margin-right: 10px; }
+
+/* Pressed toggle: Hide live */
+.btn.toggle[aria-pressed="true"] { color: var(--blue); border-color: var(--blue-line); background: var(--blue-soft); }
