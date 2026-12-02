@@ -73,9 +73,9 @@ b, strong { font-weight: 650; }
 .hero-actions { display: flex; align-items: center; gap: 12px; }
 .hero-actions .updated { font: 11px var(--mono); letter-spacing: .08em; color: var(--muted); }
 .hero-main { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; margin-top: 10px; }
-.hero h1 { font-size: clamp(34px, 5vw, 48px); font-weight: 700; letter-spacing: -0.01em; line-height: 1.05; }
-.hero .lede { color: var(--text-2); max-width: 620px; margin-top: 14px; }
-.hero .repo-line { margin-top: 14px; font: 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+.hero h1 { font-size: clamp(24px, 3.4vw, 32px); font-weight: 700; letter-spacing: -0.01em; line-height: 1.05; }
+.hero .lede { color: var(--text-2); max-width: 620px; margin-top: 6px; }
+.hero .repo-line { margin-top: 6px; font: 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; }
 .hero .repo-line .sep { color: var(--muted); margin: 0 .6em; }
 
 .stats { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); border: 1px solid var(--line); background: var(--panel); }
@@ -175,7 +175,7 @@ main {
   .pipeline { grid-template-columns: 1fr; gap: 8px; }
   .flow { display: none !important; }
 }
-.env { padding: 12px 12px 10px; display: flex; flex-direction: column; gap: 9px; }
+.env { transition: border-color .15s ease; padding: 12px 12px 10px; display: flex; flex-direction: column; gap: 9px; }
 .env::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--env-color);
 }
@@ -193,6 +193,7 @@ main {
 .stat .value.small { font-size: 16px; }
 .env-foot { margin-top: auto; }
 .promo { padding: 8px; border: 1px dashed var(--line-2); display: grid; gap: 6px; }
+.promo.idle { padding: 5px 8px; border-color: var(--line); }
 .promo.ready { border: 1px solid var(--blue-line); background: var(--blue-soft); }
 .promo-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .refs { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -216,11 +217,11 @@ main {
 .jira-card::after { background: repeating-linear-gradient(90deg, var(--muted) 0 6px, transparent 6px 10px); }
 .jira-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 420px; overflow: auto; }
 .jira-row { display: grid; gap: 3px; padding: 6px 0 0; border-top: 1px solid var(--line); min-width: 0; }
-.jira-main { min-width: 0; }
-.jira-main .ticket { max-width: 100%; }
+.jira-main { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.jira-main .ticket { min-width: 0; flex: 0 1 auto; }
+.jira-main .chip { flex: none; }
 .jira-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .jira-sub .ref { max-width: 70%; }
-.jira-stage { display: flex; }
 .jira-card .stat .value { font-variant-numeric: tabular-nums; }
 
 /* ---------- deploy ---------- */
@@ -429,3 +430,5 @@ table.matrix { width: 100%; border-collapse: collapse; min-width: 820px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.env:not(.jira-card):hover { border-color: var(--line-2); }
