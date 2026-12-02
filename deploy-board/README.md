@@ -33,6 +33,20 @@ npm run check       # syntax checks + unit tests
 
 Set `PORT` to override the port. The server binds to `127.0.0.1` only.
 
+### Point it at another repo
+
+By default the board manages the repo it lives in. To try it on a dummy repo instead, set
+`DEPLOY_BOARD_REPO` to a local checkout of that repo:
+
+```sh
+DEPLOY_BOARD_REPO=/path/to/deploy-board-sandbox npm start
+```
+
+The board's `gh` and `git` commands then run in that checkout, so the same
+approvals, merges, promotions and deploys apply to that repo, not this one. The
+deploy workflow must exist on the sandbox's `main`, and its environment branches
+(`tst`, `uat`, `prd`) must exist too.
+
 ## Access token
 
 The board can approve and merge as you, so every page and API call needs a token.
