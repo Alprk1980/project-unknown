@@ -124,6 +124,17 @@ the tickets and their summaries come from the simulated JIRA instead.
 | `jira.branchTickets` | branch → key fallback, shown as a placeholder                     |
 | `jira.tickets`       | key → summary shown next to the key                               |
 
+## Onboarding tour
+
+**▶ Take the tour** in the header (or a `/#tour` link) spotlights each part of the board in
+turn. Arrow keys move through it, Esc leaves.
+
+- **Guided tour** explains every part of the flow, end to end. Read-only; works in any mode.
+- **Live demo** (simulation only) raises a demo ticket and takes it all the way to
+  production through the board's real API and gates (approvals, CI, typed confirmations),
+  pausing at each step to show what changed. It adds that ticket to the simulation;
+  `npm run sim:reset` clears it.
+
 ## Views and shortcuts
 
 - **Hide live** (on by default, remembered per browser) hides work already on the last

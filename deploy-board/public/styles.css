@@ -130,7 +130,7 @@ main {
   background: var(--panel);
   border: 1px solid var(--line);
 }
-.env::before, .table-wrap::before, .timeline::before, .tree::before, .dialog-card::before {
+.env::before, .table-wrap::before, .timeline::before, .tree::before, .dialog-card::before, .tour-tip::before {
   content: ""; position: absolute; left: -1px; top: -1px; width: 26px; height: 26px;
   border-top: 1px solid var(--blue); border-left: 1px solid var(--blue);
   pointer-events: none;
@@ -469,3 +469,32 @@ body { min-width: 1024px; }
 
 .dialog-hint { min-height: 1em; color: var(--text-2); }
 .btn.danger:disabled { background: transparent; color: var(--muted); border-color: var(--line-2); }
+
+/* ---------- onboarding tour ---------- */
+.tour-link { margin-left: 18px; color: var(--text); letter-spacing: .16em; }
+.tour-link:hover { color: var(--blue); text-decoration: none; }
+.tour { position: fixed; inset: 0; z-index: 40; }
+.tour[hidden] { display: none; }
+.tour-shield { position: absolute; inset: 0; } /* blocks the page while the tour runs */
+.tour-spot {
+  position: absolute; pointer-events: none; border: 1px solid var(--blue);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .74), 0 0 28px rgba(0, 215, 255, .35);
+  transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease;
+}
+.tour-spot.none { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important; border: 0; }
+.tour-tip {
+  position: absolute; width: 380px; max-width: calc(100vw - 32px);
+  background: var(--panel); border: 1px solid var(--line-2);
+  padding: 16px 16px 14px; display: grid; gap: 8px;
+}
+.tour-count { font-size: 9.5px; color: var(--blue); }
+.tour-title { font-size: 17px; font-weight: 700; }
+.tour-body { color: var(--text-2); line-height: 1.5; }
+.tour-body:empty { display: none; }
+.tour-status { color: var(--blue); font-family: var(--mono); letter-spacing: .04em; }
+.tour-status:empty { display: none; }
+.tour-status:not(:empty)::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px;
+  background: var(--blue); vertical-align: middle; animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .2; } }
+.tour-actions { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.tour-gap { flex: 1; }

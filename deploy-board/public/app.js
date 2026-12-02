@@ -715,7 +715,7 @@
   function renderHideLive() {
     const btn = $('#hide-live');
     btn.setAttribute('aria-pressed', String(hideLive));
-    btn.textContent = hideLive ? `Hiding live · ${live.branches.size}` : 'Hide live';
+    btn.textContent = hideLive ? `Hiding live${live.branches.size ? ` · ${live.branches.size}` : ''}` : 'Hide live';
     btn.title = hideLive
       ? `${plural(live.branches.size, 'branch', 'branches')} already on ${state.lastEnv.branch} are hidden. Click to show them.`
       : `Hide branches and tickets already on ${state.lastEnv.branch}`;
@@ -779,7 +779,7 @@
 
   // Keyboard: R refreshes, L toggles Hide live, / jumps to the branch filter, Esc leaves it
   document.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || !$('#dialog').hidden) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || !$('#dialog').hidden || document.body.classList.contains('touring')) return;
     const typing = e.target.closest?.('input, textarea, select, [contenteditable="true"]');
     if (typing) {
       if (e.key === 'Escape' && e.target.id === 'branch-filter') e.target.blur();
@@ -804,6 +804,16 @@
       if (!busy) document.body.classList.remove('refreshing');
     }
   }
+
+  // What the onboarding tour (public/tour.js) can use: read state, call the API,
+  // refresh, and open a collapsed section so its spotlight target is visible
+  window.deployBoard = {
+    state: () => state,
+    api,
+    esc,
+    refresh: () => load({ fresh: true }),
+    expand: (name) => applyCollapsed(name, false),
+  };
 
   load();
   // Poll faster in simulation, where CI and deploys finish in seconds. Never redraw

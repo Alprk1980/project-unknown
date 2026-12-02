@@ -11,7 +11,8 @@
 <body>
   <header class="hero">
     <div class="hero-top">
-      <p class="eyebrow">CI <span class="muted">·</span> Release flow <span class="muted">·</span> <span id="chain">JIRA → tst → uat → prd</span></p>
+      <p class="eyebrow">CI <span class="muted">·</span> Release flow <span class="muted">·</span> <span id="chain">JIRA → tst → uat → prd</span>
+        <a href="#tour" id="tour-start" class="tour-link" title="A guided walk through the whole flow, end to end">▶ Take the tour</a></p>
       <div class="hero-actions">
         <span class="kbd-hint" aria-hidden="true"><kbd>R</kbd> refresh <kbd>L</kbd> live <kbd>/</kbd> filter</span>
         <span id="updated" class="updated"></span>
@@ -118,5 +119,6 @@
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
   <script src="app.js"></script>
+  <script src="tour.js"></script>
 </body>
 </html>
