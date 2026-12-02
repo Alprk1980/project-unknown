@@ -269,7 +269,7 @@
   }
 
   function render() {
-    $('#repo').innerHTML = `<a href="${esc(state.repoUrl)}" target="_blank" rel="noopener" style="color:inherit">${esc(state.repo)}</a> · main ${esc(state.config.mainBranch)} · ${state.config.environments.map((e) => e.branch).join(' → ')}`;
+    $('#repo').innerHTML = `<a href="${esc(state.repoUrl)}" target="_blank" rel="noopener" style="color:inherit">${esc(state.repo)}</a> ·${state.config.environments.map((e) => e.branch).join(' → ')}`;
     $('#updated').textContent = `Updated ${new Date(state.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · ${state.durationMs} ms`;
     renderPipeline();
     renderPRs();
