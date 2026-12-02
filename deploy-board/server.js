@@ -5,12 +5,39 @@ const { getState } = require('./lib/state');
 const { approve, merge, promote, ActionError } = require('./lib/actions');
 const config = require('./config.json');
 
+const crypto = require('crypto');
+
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
-const HOST = '127.0.0.1'; // local only: actions write to GitHub as the signed-in user
+const HOST = '127.0.0.1'; // actions write to GitHub as the signed-in user; reach it via tailscale serve
+const TOKEN_FILE = path.join(__dirname, '.token');
+const COOKIE = 'db_token';
 
-function send(res, status, body, type = 'application/json') {
-  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+// Shared secret. Read from DEPLOY_BOARD_TOKEN, else from .token (created on first run, mode 0600).
+function loadToken() {
+  if (process.env.DEPLOY_BOARD_TOKEN) return process.env.DEPLOY_BOARD_TOKEN.trim();
+  try {
+    return fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+  } catch {
+    const token = crypto.randomBytes(24).toString('hex');
+    fs.writeFileSync(TOKEN_FILE, `${token}\n`, { mode: 0o600 });
+    return token;
+  }
+}
+const TOKEN = loadToken();
+
+function tokenMatches(given) {
+  if (typeof given !== 'string' || given.length !== TOKEN.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(TOKEN));
+}
+
+function cookieValue(req, name) {
+  const match = (req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function send(res, status, body, type = 'application/json', extraHeaders = {}) {
+  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...extraHeaders });
   res.end(type === 'application/json' ? JSON.stringify(body) : body);
 }
 
@@ -53,6 +80,23 @@ function serveStatic(res, url) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${HOST}`);
   try {
+    // Opening /?token=... sets an HttpOnly cookie and strips the token from the address bar
+    const queryToken = url.searchParams.get('token');
+    if (queryToken !== null) {
+      if (!tokenMatches(queryToken)) return send(res, 401, { error: 'Invalid token' });
+      url.searchParams.delete('token');
+      const location = url.pathname + (url.search ? url.search : '');
+      return send(res, 302, '', 'text/plain', {
+        Location: location || '/',
+        'Set-Cookie': `${COOKIE}=${encodeURIComponent(TOKEN)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`,
+      });
+    }
+
+    if (!tokenMatches(cookieValue(req, COOKIE)) && !tokenMatches(req.headers['x-deploy-token'])) {
+      const msg = 'Unauthorized. Open the board with ?token=<your token> (see deploy-board/.token).';
+      return url.pathname.startsWith('/api/') ? send(res, 401, { error: msg }) : send(res, 401, msg, 'text/plain');
+    }
+
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
     if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' });
     return serveStatic(res, url);
