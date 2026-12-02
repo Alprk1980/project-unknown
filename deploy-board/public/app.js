@@ -409,7 +409,7 @@
       return;
     }
     const rows = treeExpanded ? all : all.slice(0, TREE_ROWS);
-    const ROW = 36;
+    const ROW = 26;
     const LANE = 16;
     const PAD = 16;
     const lanesUsed = Math.max(1, ...rows.map((c) => c.lane + 1), ...rows.flatMap((c) => c.edges.map((e) => e.via + 1)));
