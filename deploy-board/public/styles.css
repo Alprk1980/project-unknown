@@ -363,7 +363,7 @@ table.matrix { width: 100%; border-collapse: collapse; min-width: 820px; }
 .timeline .node.tst { background: var(--tst); }
 .timeline .node.uat { background: var(--uat); }
 .timeline .node.prd { background: var(--prd); }
-.timeline .node.promo { border-radius: 0; transform: rotate(45deg); }
+.timeline .node.is-promo { border-radius: 0; transform: rotate(45deg); }
 .timeline .time { color: var(--muted); font: 11px var(--mono); letter-spacing: .06em; white-space: nowrap; }
 .kind { font-size: 9.5px; color: var(--blue); }
 .log-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
@@ -466,3 +466,6 @@ body { min-width: 1024px; }
 
 /* Pressed toggle: Hide live */
 .btn.toggle[aria-pressed="true"] { color: var(--blue); border-color: var(--blue-line); background: var(--blue-soft); }
+
+.dialog-hint { min-height: 1em; color: var(--text-2); }
+.btn.danger:disabled { background: transparent; color: var(--muted); border-color: var(--line-2); }
