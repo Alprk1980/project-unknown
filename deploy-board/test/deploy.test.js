@@ -29,11 +29,12 @@ test('deploy: production needs the branch name typed', () => {
   assert.equal(deployBlockers({ env: prd, confirm: 'tst' }).length, 1);
 });
 
-test('runs: last run and active run are found per branch', () => {
+test('runs: last and active run are matched by run name, not branch', () => {
+  // All dispatched from main; the run name carries the environment
   const runs = [
-    { databaseId: 9, headBranch: 'uat', status: 'completed', conclusion: 'success', url: 'u9', createdAt: 'c9', displayTitle: 'd9' },
-    { databaseId: 8, headBranch: 'tst', status: 'in_progress', conclusion: '', url: 'u8', createdAt: 'c8', displayTitle: 'd8' },
-    { databaseId: 7, headBranch: 'tst', status: 'completed', conclusion: 'failure', url: 'u7', createdAt: 'c7', displayTitle: 'd7' },
+    { databaseId: 9, headBranch: 'main', status: 'completed', conclusion: 'success', url: 'u9', createdAt: 'c9', displayTitle: 'Deploy uat' },
+    { databaseId: 8, headBranch: 'main', status: 'in_progress', conclusion: '', url: 'u8', createdAt: 'c8', displayTitle: 'Deploy tst' },
+    { databaseId: 7, headBranch: 'main', status: 'completed', conclusion: 'failure', url: 'u7', createdAt: 'c7', displayTitle: 'Deploy tst' },
   ];
   const tstRuns = summarizeRuns(runs, 'tst');
   assert.equal(tstRuns.active.id, 8);

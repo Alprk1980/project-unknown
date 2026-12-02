@@ -274,7 +274,7 @@ async function buildState() {
       deploy: env.deploy ? {
         workflow: env.deploy.workflow,
         confirm: Boolean(env.confirmDeploy),
-        ...summarizeRuns(deployRuns.runs, env.branch),
+        ...summarizeRuns(deployRuns.runs, env.id),
         error: deployRuns.error,
       } : null,
       lastChange: history[0] || null,

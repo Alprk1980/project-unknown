@@ -77,7 +77,7 @@ async function deploy(envId, { confirm } = {}) {
   const runs = await execJson('gh', ['run', 'list', '--workflow', env.deploy?.workflow || 'deploy.yml',
     '--limit', String(config.deployRunLimit || 30),
     '--json', 'databaseId,status,conclusion,headBranch,createdAt,url,displayTitle']).catch(() => []);
-  const { active } = summarizeRuns(runs, env.branch);
+  const { active } = summarizeRuns(runs, env.id);
 
   const state = await getState({ fresh: true });
   const envState = state.environments.find((e) => e.id === envId);
@@ -87,8 +87,9 @@ async function deploy(envId, { confirm } = {}) {
     throw new ActionError(status, reasons[0], { blockers: reasons });
   }
 
+  // The workflow lives on main and checks out the environment branch itself
   const workflow = env.deploy.workflow;
-  await exec('gh', ['workflow', 'run', workflow, '--ref', env.branch, '-f', `environment=${env.id}`]);
+  await exec('gh', ['workflow', 'run', workflow, '--ref', config.mainBranch, '-f', `environment=${env.id}`]);
   invalidate();
   return { ok: true, message: `Started deploy to ${env.name} from ${env.branch}` };
 }

@@ -1,9 +1,12 @@
 # Deploy workflow triggered from the deploy board.
 #
-# The board runs this on the environment's branch (tst, uat or prd) with the
-# environment id as an input. Replace the placeholder step with the real deploy.
-# Until then it only echoes, so pressing Deploy on the board deploys nothing.
+# It always runs from main (the only branch that holds this file) and checks out
+# the environment's own branch (tst, uat or prd), chosen by the environment input.
+# Replace the placeholder step with the real deploy. Until then it only echoes,
+# so pressing Deploy on the board deploys nothing.
 name: Deploy
+
+run-name: Deploy ${{ inputs.environment }}
 
 on:
   workflow_dispatch:
@@ -25,8 +28,10 @@ jobs:
     environment: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.environment }}
 
       - name: Placeholder deploy
         run: |
-          echo "Would deploy $(git rev-parse --short HEAD) to ${{ inputs.environment }}"
+          echo "Would deploy $(git rev-parse --short HEAD) from branch ${{ inputs.environment }} to ${{ inputs.environment }}"
           echo "Replace this step with the real deploy."

@@ -12,9 +12,13 @@ function deployBlockers({ env, activeRun, confirm }) {
   return reasons;
 }
 
-// Turns raw `gh run list` output into the last run per branch and the active run, if any.
-function summarizeRuns(runs, branch) {
-  const mine = runs.filter((r) => r.headBranch === branch);
+// The workflow sets run-name to "Deploy <env id>", so runs are matched by that title.
+// Runs are dispatched from main, so headBranch can't tell environments apart.
+const runNameFor = (envId) => `Deploy ${envId}`;
+
+// Turns raw `gh run list` output into the last and active run for one environment.
+function summarizeRuns(runs, envId) {
+  const mine = runs.filter((r) => r.displayTitle === runNameFor(envId));
   const latest = mine[0] || null;
   const active = mine.find((r) => r.status === 'in_progress' || r.status === 'queued' || r.status === 'waiting') || null;
   return {
@@ -30,4 +34,4 @@ function summarizeRuns(runs, branch) {
   };
 }
 
-module.exports = { deployBlockers, summarizeRuns };
+module.exports = { deployBlockers, summarizeRuns, runNameFor };
