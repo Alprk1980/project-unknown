@@ -22,7 +22,7 @@
   function toast(msg, kind = 'info', href) {
     const el = document.createElement('div');
     el.className = `toast ${kind === 'error' ? 'err' : kind === 'ok' ? 'ok' : ''}`;
-    el.innerHTML = esc(msg) + (href ? ` · <a href="${esc(href)}" target="_blank" rel="noopener">Open</a>` : '');
+    el.innerHTML = esc(msg) + (href ? ` · ${link(href, 'Open')}` : '');
     $('#toasts').appendChild(el);
     setTimeout(() => el.remove(), kind === 'error' ? 7000 : 4500);
   }
@@ -103,6 +103,41 @@
   }
 
   const envById = (id) => state.config.environments.find((e) => e.id === id);
+  const envByBranch = (branch) => state.config.environments.find((e) => e.branch === branch);
+  const envStyle = (id) => `style="--env-color: var(--${esc(id)})"`;
+  const lanesUp = () => state.environments.filter((e) => e.exists).length;
+  const ticketLine = (t) => `${t.key}${t.summary ? ` · ${t.summary}` : ''}`;
+
+  // In-page links (the simulation's #pr-1) stay in the tab; real ones open a new tab
+  function link(url, inner, { cls = '', title = '' } = {}) {
+    const external = url && !url.startsWith('#');
+    return `<a ${cls ? `class="${cls}" ` : ''}href="${esc(url)}"${title ? ` title="${esc(title)}"` : ''}`
+      + `${external ? ' target="_blank" rel="noopener"' : ''}>${inner}</a>`;
+  }
+
+  // A small labelled figure: env cards and the JIRA box
+  const statBox = (label, value, sub = '') => `<div class="stat"><div class="label">${esc(label)}</div>`
+    + `<div class="value">${value}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
+
+  const ARROW = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
+  const flowArrow = (count) => `<div class="flow ${count ? 'live' : ''}" aria-hidden="true">${ARROW}`
+    + `${count ? `<span class="flow-count">${count}</span>` : ''}</div>`;
+
+  // Ask before a gated action; a lane with typed confirmation must have its branch typed.
+  // Resolves to { confirm } to send, or null if cancelled.
+  async function confirmAction({ title, body, list, ok, typed, word }) {
+    const answer = await dialog({
+      title,
+      body: typed ? `${body} Type "${word}" to confirm.` : body,
+      list,
+      ok,
+      danger: typed,
+      inputLabel: typed ? `Type "${word}" to confirm` : null,
+      expected: typed ? word : null,
+    });
+    if (!answer) return null;
+    return { confirm: typeof answer === 'string' ? answer : undefined };
+  }
 
   // ---------- JIRA tickets ----------
   const SOURCE_LABEL = { branch: 'from the branch name', text: 'from the PR title or commit', placeholder: 'placeholder key (made up)' };
@@ -112,9 +147,7 @@
     const title = `${t.key}${t.summary ? ` · ${t.summary}` : ''} — ${SOURCE_LABEL[t.source] || ''}`;
     const inner = `<span class="ticket-key">${esc(t.key)}</span>${summary && t.summary ? `<span class="ticket-sum">${esc(t.summary)}</span>` : ''}`;
     const cls = `ticket ${t.placeholder ? 'placeholder' : ''}`;
-    return t.url
-      ? `<a class="${cls}" href="${esc(t.url)}" target="_blank" rel="noopener" title="${esc(title)}">${inner}</a>`
-      : `<span class="${cls}" title="${esc(title)}">${inner}</span>`;
+    return t.url ? link(t.url, inner, { cls, title }) : `<span class="${cls}" title="${esc(title)}">${inner}</span>`;
   }
 
   const ticketChips = (tickets, max = 4) => {
@@ -130,22 +163,15 @@
   const raiseTicket = (type, summary) => act(() => api('/api/jira/tickets', { type, summary }));
 
   const merge = async (pr) => {
-    const target = state.config.environments.find((e) => e.branch === pr.base);
-    const needsTyping = Boolean(target?.confirmMerge);
-    const ok = await dialog({
+    const answer = await confirmAction({
       title: `Merge #${pr.number} into ${pr.base}?`,
-      body: needsTyping
-        ? `${pr.base} is production. Type "${pr.base}" to confirm.`
-        : `Merges "${pr.title}" into ${pr.base} using ${state.config.mergeMethod}.`,
-      list: pr.ticket ? [`${pr.ticket.key}${pr.ticket.summary ? ` · ${pr.ticket.summary}` : ''}`] : null,
+      body: `Merges "${pr.title}" into ${pr.base} using ${state.config.mergeMethod}.`,
+      list: pr.ticket ? [ticketLine(pr.ticket)] : null,
       ok: `Merge into ${pr.base}`,
-      danger: needsTyping,
-      inputLabel: needsTyping ? `Type "${pr.base}" to confirm` : null,
-      expected: needsTyping ? pr.base : null,
+      typed: Boolean(envByBranch(pr.base)?.confirmMerge),
+      word: pr.base,
     });
-    if (!ok) return;
-    const confirm = typeof ok === 'string' ? ok : undefined;
-    await act(() => api(`/api/prs/${pr.number}/merge`, { confirm }));
+    if (answer) await act(() => api(`/api/prs/${pr.number}/merge`, answer));
   };
 
   const promote = async (from) => {
@@ -155,7 +181,7 @@
       title: `Promote ${from} → ${p.to}?`,
       body: `Opens a PR from ${from} into ${p.to}: ${plural(p.changes, 'change')} (${plural(p.count, 'commit')} including merges). `
         + `It still needs approval before it can merge.${p.tickets.length ? ' Tickets going:' : ''}`,
-      list: p.tickets.map((t) => `${t.key}${t.summary ? ` · ${t.summary}` : ''}`),
+      list: p.tickets.map(ticketLine),
       ok: 'Open promotion PR',
     });
     if (!ok) return;
@@ -178,20 +204,14 @@
   // ---------- deploys ----------
   const deploy = async (envId) => {
     const env = state.environments.find((e) => e.id === envId);
-    const cfg = state.config.environments.find((e) => e.id === envId);
-    const typed = Boolean(cfg.confirmDeploy);
-    const ok = await dialog({
+    const answer = await confirmAction({
       title: `Deploy ${env.branch} to ${env.name}?`,
-      body: `Runs the ${env.deploy.workflow} workflow on ${env.branch} (${env.head?.sha || 'no commit'}).`
-        + (typed ? ` Type "${env.branch}" to confirm.` : ''),
+      body: `Runs the ${env.deploy.workflow} workflow on ${env.branch} (${env.head?.sha || 'no commit'}).`,
       ok: `Deploy to ${env.name}`,
-      danger: typed,
-      inputLabel: typed ? `Type "${env.branch}" to confirm` : null,
-      expected: typed ? env.branch : null,
+      typed: Boolean(envById(envId).confirmDeploy),
+      word: env.branch,
     });
-    if (!ok) return;
-    const confirm = typeof ok === 'string' ? ok : undefined;
-    await act(() => api(`/api/envs/${envId}/deploy`, { confirm }));
+    if (answer) await act(() => api(`/api/envs/${envId}/deploy`, answer));
   };
 
   function runChip(last) {
@@ -208,14 +228,14 @@
       ? `<span class="chip warn">${d.active.status === 'queued' ? 'Queued' : 'Deploying'}…</span>`
       : runChip(d.last);
     const last = d.last
-      ? `<a class="small muted clip" href="${esc(d.last.url)}" target="_blank" rel="noopener" title="${esc(d.last.title)}">#${d.last.id} · ${ago(d.last.createdAt)}</a>`
+      ? link(d.last.url, `#${d.last.id} · ${ago(d.last.createdAt)}`, { cls: 'small muted clip', title: d.last.title })
       : `<span class="small muted">Never deployed</span>`;
     const disabled = !env.exists || d.active || d.error ? 'disabled' : '';
     const error = d.error ? `<div class="small bad-text" title="${esc(d.error)}">Workflow unavailable: ${esc(d.error.split('\n')[0])}</div>` : '';
     return `<div class="deploy">
         <div class="deploy-top"><span class="label muted">Deploy</span>${status}</div>
         <div class="deploy-row">${last}
-          <button class="btn sm ${env.id === 'prd' ? 'danger' : 'primary'}" data-deploy="${esc(env.id)}" ${disabled}>Deploy</button>
+          <button class="btn sm ${envById(env.id).confirmDeploy ? 'danger' : 'primary'}" data-deploy="${esc(env.id)}" ${disabled}>Deploy</button>
         </div>
         ${error}
       </div>`;
@@ -224,21 +244,11 @@
   // ---------- pipeline ----------
   function renderPipeline() {
     const envs = state.environments;
-    $('#pipeline-sub').textContent = `${state.counts.jiraInFlight} in flight · ${state.environments.filter((e) => e.exists).length} lanes`;
-    const parts = [jiraCard()];
-    parts.push(`<div class="flow ${state.jiraBox.count ? 'live' : ''}" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
-          ${state.jiraBox.count ? `<span class="flow-count">${state.jiraBox.count}</span>` : ''}
-        </div>`);
+    $('#pipeline-sub').textContent = `${state.counts.jiraInFlight} in flight · ${lanesUp()} lanes`;
+    const parts = [jiraCard(), flowArrow(state.jiraBox.count)];
     envs.forEach((env, i) => {
       parts.push(envCard(env));
-      if (i < envs.length - 1) {
-        const waiting = env.pendingPromotion?.changes || 0;
-        parts.push(`<div class="flow ${waiting ? 'live' : ''}" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
-          ${waiting ? `<span class="flow-count">${waiting}</span>` : ''}
-        </div>`);
-      }
+      if (i < envs.length - 1) parts.push(flowArrow(env.pendingPromotion?.changes || 0));
     });
     $('#pipeline').innerHTML = parts.join('');
   }
@@ -260,7 +270,7 @@
     const tickets = env.ticketsHere.length ? `<div class="refs">${ticketChips(env.ticketsHere, 5)}</div>` : '';
 
     return `
-      <article class="env" style="--env-color: var(--${env.id})">
+      <article class="env" ${envStyle(env.id)}>
         <div class="env-top">
           <div class="env-name"><strong>${esc(env.name)}</strong></div>
           <span class="env-tag">${esc(env.branch)}</span>
@@ -268,9 +278,8 @@
         ${head}
         <div class="env-stats">
           <div class="stat"><div class="label">Last change</div>${last}</div>
-          <div class="stat"><div class="label">Tickets here</div>
-            <div class="value">${env.ticketsHere.length}</div>
-            <div class="small muted">${plural(env.branchesHere, 'branch', 'branches')}${env.partialHere ? ` · ${env.partialHere} partly` : ''}</div></div>
+          ${statBox('Tickets here', env.ticketsHere.length,
+            `${plural(env.branchesHere, 'branch', 'branches')}${env.partialHere ? ` · ${env.partialHere} partly` : ''}`)}
         </div>
         ${tickets}
         ${deployBlock(env)}
@@ -282,7 +291,7 @@
   function jiraCard() {
     const box = state.jiraBox;
     const body = box.mode === 'workflow' ? jiraWorkflow(box) : jiraFromBranches(box);
-    return `<article class="env jira-card" style="--env-color: var(--muted)" aria-label="JIRA tickets before ${esc(box.lane.branch)}">
+    return `<article class="env jira-card" ${envStyle('muted')} aria-label="JIRA tickets before ${esc(box.lane.branch)}">
         <div class="env-top">
           <div class="env-name"><strong>JIRA</strong></div>
           <span class="env-tag">Before ${esc(box.lane.branch)}</span>
@@ -305,7 +314,7 @@
         ? `<button class="btn sm ${t.next.to === 'pr_open' ? 'primary' : 'ghost'}" data-advance="${esc(t.key)}" data-to="${esc(t.next.to)}"
              ${t.next.blockers.length ? `disabled title="${esc(t.next.blockers[0])}"` : ''}>${esc(t.next.action)}</button>`
         : t.pr
-          ? `<a class="chip ok" href="${esc(t.pr.url)}">PR #${t.pr.number} → ${esc(box.lane.branch)}</a>`
+          ? link(t.pr.url, `PR #${t.pr.number} → ${esc(box.lane.branch)}`, { cls: 'chip ok' })
           : '';
       const detail = [
         t.branch ? `<span class="ref" title="${esc(t.branch)}">${esc(t.branch)}</span>` : '',
@@ -335,7 +344,7 @@
     const rows = box.tickets.map((t) => {
       const title = t.ticket ? `${t.ticket.key}: ${t.ticket.summary || t.branch}` : t.branch;
       const stage = t.stage === 'pr'
-        ? `<a class="chip ok" href="${esc(t.pr.url)}" target="_blank" rel="noopener">PR #${t.pr.number} open</a>`
+        ? link(t.pr.url, `PR #${t.pr.number} open`, { cls: 'chip ok' })
         : `<button class="btn primary sm" data-open-pr="${esc(t.branch)}" data-title="${esc(title)}">Open PR</button>`;
       const progress = t.partial ? `${t.missing} of ${t.ahead} not on ${esc(box.lane.branch)}` : `+${plural(t.ahead, 'commit')}`;
       return `<li class="jira-row">
@@ -351,8 +360,8 @@
     }).join('');
     const prs = box.withPr;
     return `<div class="env-stats">
-          <div class="stat"><div class="label">In flight</div><div class="value">${box.count}</div><div class="small muted">not on ${esc(box.lane.branch)}</div></div>
-          <div class="stat"><div class="label">With a PR</div><div class="value">${prs}</div><div class="small muted">${box.count - prs} without</div></div>
+          ${statBox('In flight', box.count, `not on ${esc(box.lane.branch)}`)}
+          ${statBox('With a PR', prs, `${box.count - prs} without`)}
         </div>
         ${box.count
           ? `<ul class="jira-list">${rows}</ul>`
@@ -360,7 +369,7 @@
   }
 
   function promoBlock(env, p) {
-    if (!p) return `<div class="promo"><span class="label muted" style="font-size:10px">Final stage</span></div>`;
+    if (!p) return `<div class="promo"><span class="label muted final-stage">Final stage</span></div>`;
     const commitList = p.commits.length
       ? `<details class="promo-commits"><summary>Show ${plural(p.shown, 'change')}${p.changes > p.shown ? ` of ${p.changes}` : ''}</summary>
            <ul>${p.commits.map((c) => `<li><span class="mono">${esc(c.short)}</span> ${esc(c.subject)}</li>`).join('')}</ul>
@@ -372,7 +381,7 @@
         <div class="promo-row">
           <div><div class="small"><b>Promotion PR #${p.pr.number}</b> → ${esc(p.to)}</div>
           <div class="small muted">${plural(p.tickets.length, 'ticket')} · ${approvalChip(p.pr)}</div></div>
-          <a class="btn ghost sm" href="${esc(p.pr.url)}" target="_blank" rel="noopener">View PR</a>
+          ${link(p.pr.url, 'View PR', { cls: 'btn ghost sm' })}
         </div>
         ${tickets}${commitList}
       </div>`;
@@ -387,7 +396,7 @@
       <div class="promo-row">
         <div><div class="small"><b>${plural(p.tickets.length, 'ticket')}</b> waiting for ${esc(p.toName)}</div>
         <div class="small muted">${plural(p.changes, 'change')} · ${plural(p.count, 'commit')} incl. merges</div></div>
-        <button class="btn primary sm" data-promote="${esc(env.branch)}" ${p.count ? '' : 'disabled'}>Promote</button>
+        <button class="btn primary sm" data-promote="${esc(env.branch)}">Promote</button>
       </div>
       ${tickets}${commitList}
     </div>`;
@@ -424,9 +433,9 @@
         : '';
       return `
         <article class="pr ${pr.canMerge ? 'ready' : 'blocked'} ${pr.kind}" id="pr-${pr.number}">
-          <div style="min-width:0">
+          <div class="grow">
             <div class="pr-top">${pr.ticket ? ticketChip(pr.ticket, { summary: true }) : ''}${pr.kind === 'promotion' ? '<span class="chip info">Promotion</span>' : ''}</div>
-            <div class="pr-title"><a href="${esc(pr.url)}" target="_blank" rel="noopener">#${pr.number} ${esc(pr.title)}</a></div>
+            <div class="pr-title">${link(pr.url, `#${pr.number} ${esc(pr.title)}`)}</div>
             <div class="pr-meta">
               <span class="route"><b>${esc(pr.head)}</b> → ${esc(pr.base)}</span>
               <span class="small muted">${esc(pr.author)} · ${ago(pr.updatedAt)}</span>
@@ -511,7 +520,7 @@
     const list = rows.map((c) => {
       const refs = c.refs.map((r) => {
         const env = envs.find((e) => e.branch === r);
-        if (env) return `<span class="ref env" style="--env-color: var(--${env.id})">${esc(r)}</span>`;
+        if (env) return `<span class="ref env" ${envStyle(env.id)}>${esc(r)}</span>`;
         return `<span class="ref ${r === state.config.mainBranch ? 'main' : ''}">${esc(r)}</span>`;
       }).join('');
       const ticket = c.ticket && c.refs.length ? ticketChip(c.ticket) : '';
@@ -569,7 +578,7 @@
     const p = b.placement[env.id];
     if (p.state === 'on') return `<span class="dot on ${env.id}" title="All of ${esc(b.name)} is on ${esc(env.branch)}">✓</span>`;
     if (p.state === 'partial') {
-      return `<span class="dot partial" style="--env-color: var(--${env.id})" title="${plural(p.missing, 'commit')} not on ${esc(env.branch)} yet">${p.missing}</span>`;
+      return `<span class="dot partial" ${envStyle(env.id)} title="${plural(p.missing, 'commit')} not on ${esc(env.branch)} yet">${p.missing}</span>`;
     }
     return `<span class="dot" title="Not on ${esc(env.branch)}"></span>`;
   }
@@ -578,7 +587,7 @@
     if (b.stage === 'unmerged') return `<span class="chip warn">Not in any env</span>`;
     if (b.stage === 'partial') return `<span class="chip warn">Partly deployed</span>`;
     const env = envById(b.stage);
-    return `<span class="chip stage" style="--env-color: var(--${env.id})">Furthest: ${esc(env.branch)}</span>`;
+    return `<span class="chip stage" ${envStyle(env.id)}>Furthest: ${esc(env.branch)}</span>`;
   }
 
   function renderBranches() {
@@ -598,7 +607,7 @@
         <td><span class="ahead">+${b.ahead}</span> <span class="behind">−${b.behind}</span></td>
         ${envs.map((e) => `<td class="center">${placementCell(b, e)}</td>`).join('')}
         <td>${stageChip(b)}</td>
-        <td class="small">${b.pr ? `<a href="${esc(b.pr.url)}" target="_blank" rel="noopener">#${b.pr.number} → ${esc(b.pr.base)}</a>` : '<span class="muted">—</span>'}</td>
+        <td class="small">${b.pr ? link(b.pr.url, `#${b.pr.number} → ${esc(b.pr.base)}`) : '<span class="muted">—</span>'}</td>
         <td class="small muted" title="${esc(b.subject)}">${esc(b.author)} · ${ago(b.date)}</td>
       </tr>`).join('');
     $('#branches tbody').innerHTML = rows
@@ -608,15 +617,15 @@
   // ---------- history ----------
   function renderHistory() {
     const h = state.history;
-    $('#history-count').textContent = `${h.length} most recent · ${state.environments.filter((e) => e.exists).length} environments`;
+    $('#history-count').textContent = `${h.length} most recent · ${lanesUp()} environments`;
     if (!h.length) {
       $('#history').innerHTML = `<li><span></span><span class="muted">Nothing has landed yet.</span><span></span></li>`;
       return;
     }
     $('#history').innerHTML = h.map((e) => `<li>
         <span class="node ${esc(e.env)} ${e.kind === 'promotion' ? 'promo' : ''}"></span>
-        <div style="min-width:0">
-          <div class="log-line"><span class="env-tag inline" style="--env-color: var(--${esc(e.env)})">${esc(e.branch)}</span>
+        <div class="grow">
+          <div class="log-line"><span class="env-tag inline" ${envStyle(e.env)}>${esc(e.branch)}</span>
             <span class="kind">${esc(e.kind)}</span>${ticketChips(e.tickets)}<span class="log-subject">${esc(e.subject)}</span></div>
           <div class="small muted"><span class="mono">${esc(e.short)}</span> · ${esc(e.author)}${e.mergedBranch ? ` · from ${esc(e.mergedBranch)}` : ''}${e.pr ? ` · PR #${e.pr}` : ''}</div>
         </div>
@@ -631,7 +640,7 @@
       ? `<span class="sep">·</span><span title="Ticket keys come from config.jira.branchTickets">${state.counts.placeholderTickets} placeholder tickets</span>`
       : '';
     $('#repo').innerHTML = (state.mode === 'sim' ? '<span class="sim-badge" title="Local simulation: PRs, reviews, CI and deploys are simulated; git is real">Simulation</span>' : '')
-      + `<a href="${esc(state.repoUrl)}" target="_blank" rel="noopener">${esc(state.repo)}</a>`
+      + link(state.repoUrl, esc(state.repo))
       + `<span class="sep">·</span>${esc(state.config.requiredApprovals)} approval per gate`
       + placeholder;
     $('#updated').textContent = `Updated ${new Date(state.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · ${state.durationMs} ms`;

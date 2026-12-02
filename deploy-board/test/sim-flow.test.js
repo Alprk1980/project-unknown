@@ -6,18 +6,20 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-board-sim-'));
-const { setupGit } = require('../scripts/sim-setup');
-
-// Must be set before any lib module loads: exec.js reads the repo path once
+// The host and the simulated timings are chosen when the modules load
 process.env.DEPLOY_BOARD_MODE = 'sim';
 process.env.DEPLOY_BOARD_SIM_CI_MS = '0';
 process.env.DEPLOY_BOARD_SIM_QUEUE_MS = '0';
 process.env.DEPLOY_BOARD_SIM_RUN_MS = '0';
-process.env.DEPLOY_BOARD_REPO = setupGit(root);
 
+const { setupGit } = require('../scripts/sim-setup');
 const actions = require('../lib/actions');
 const { getState } = require('../lib/state');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-board-sim-'));
+test.before(async () => {
+  process.env.DEPLOY_BOARD_REPO = await setupGit(root);
+});
 
 const fresh = () => getState({ fresh: true });
 const env = (s, id) => s.environments.find((e) => e.id === id);
@@ -81,6 +83,16 @@ test('a ticket travels from Raised to production through every gate', async () =
   s = await fresh();
   assert.deepEqual(keys(env(s, 'uat').ticketsHere), ['DEP-101']);
   assert.equal(env(s, 'uat').deploy.last.conclusion, 'success');
+
+  // The environment log tells a promotion from a feature merge by git ancestry, whatever
+  // the message says (merges here use GitHub's "from owner/branch" wording)
+  const onUat = s.history.find((h) => h.env === 'uat' && h.merge);
+  assert.equal(onUat.kind, 'promotion');
+  assert.match(onUat.subject, /from sim\/tst/);
+  assert.deepEqual(keys(onUat.tickets), ['DEP-101']);
+  const onTst = s.history.find((h) => h.env === 'tst' && h.merge);
+  assert.equal(onTst.kind, 'merge');
+  assert.equal(onTst.mergedBranch, 'feature/DEP-101-search-orders-by-customer');
 
   // Promote uat → prd: production needs "prd" typed to merge and to deploy
   await actions.promote({ from: 'uat', to: 'prd' });

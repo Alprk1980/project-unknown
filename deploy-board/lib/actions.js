@@ -1,5 +1,5 @@
-const { exec } = require('./exec');
 const host = require('./host');
+const { countCommits, remoteBranchExists, fetchOrigin } = require('./git');
 const { shapePr, invalidate, ENVS, config, getState } = require('./state');
 const { deployBlockers, summarizeRuns } = require('./deploy');
 const jiraFlow = require('./jira-flow');
@@ -13,9 +13,6 @@ class ActionError extends Error {
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const countCommits = async (range) => parseInt((await exec('git', ['rev-list', '--count', range])).trim(), 10);
-const branchExists = (name) => exec('git', ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`])
-  .then(() => true, () => false);
 
 async function loadPr(number) {
   const n = Number(number);
@@ -55,8 +52,8 @@ async function openPr({ head, title }) {
   if (head === config.mainBranch || ENVS.some((e) => e.branch === head)) {
     throw new ActionError(400, `${head} is a lane, not a feature branch`);
   }
-  await exec('git', ['fetch', '-q', 'origin']);
-  if (!(await branchExists(head))) throw new ActionError(404, `${head} does not exist on origin`);
+  await fetchOrigin();
+  if (!(await remoteBranchExists(head))) throw new ActionError(404, `${head} does not exist on origin`);
 
   const open = await host.findOpenPrs({ head, base: first.branch });
   if (open.length) throw new ActionError(409, `${head} already has PR #${open[0].number} into ${first.branch}`, { url: open[0].url });
@@ -115,7 +112,7 @@ async function deploy(envId, { confirm } = {}) {
   const runs = await host.listRuns(env.deploy?.workflow || 'deploy.yml', config.deployRunLimit || 30).catch(() => []);
   let { active } = summarizeRuns(runs, env.id);
   const sent = lastDispatch.get(env.id);
-  if (!active && sent && Date.now() - sent < DISPATCH_LOCK_MS && host.name !== 'sim') {
+  if (!active && sent && Date.now() - sent < DISPATCH_LOCK_MS && !host.runsNamedOnDispatch) {
     active = { status: 'queued' };
   }
 
@@ -157,8 +154,8 @@ async function jiraAdvance(key, { to } = {}) {
   const ticket = await jira.get(key).catch(() => null);
   if (!ticket) throw new ActionError(404, `No ticket ${key}`);
 
-  await exec('git', ['fetch', '-q', 'origin']);
-  const ahead = ticket.branch && (await branchExists(ticket.branch))
+  await fetchOrigin();
+  const ahead = ticket.branch && (await remoteBranchExists(ticket.branch))
     ? await countCommits(`origin/${config.mainBranch}..origin/${ticket.branch}`)
     : null;
   const reasons = jiraFlow.transitionBlockers(ticket, to, { ahead });

@@ -5,9 +5,12 @@
 // reviews, CI checks and deploy runs are simulated in a JSON file inside that repo's
 // .git folder. A simulated reviewer approves PRs, so the approval gate can be passed.
 const path = require('path');
-const { exec, REPO_ROOT } = require('../exec');
-const { load, save, now, STORE } = require('./sim-store');
+const { repoRoot } = require('../exec');
+const { git, commitOnto } = require('../git');
+const { runNameFor } = require('../deploy');
+const { load, save, now } = require('./sim-store');
 
+const OWNER = 'sim';
 const AUTHOR = 'you';
 const REVIEWER = 'sim-reviewer';
 const ms = (name, fallback) => {
@@ -19,16 +22,18 @@ const CI_MS = ms('DEPLOY_BOARD_SIM_CI_MS', 6000);
 const QUEUE_MS = ms('DEPLOY_BOARD_SIM_QUEUE_MS', 2500);
 const RUN_MS = ms('DEPLOY_BOARD_SIM_RUN_MS', 9000);
 
+const prUrl = (number) => `#pr-${number}`;
+
 // Simulated CI: one check that runs for CI_MS after the PR is opened, then passes
-function checksFor(pr, at = Date.now()) {
-  const done = at - new Date(pr.updatedAt).getTime() >= CI_MS;
+function checksFor(pr) {
+  const done = Date.now() - new Date(pr.updatedAt).getTime() >= CI_MS;
   return [{ name: 'ci/sim', status: done ? 'COMPLETED' : 'IN_PROGRESS', conclusion: done ? 'SUCCESS' : '' }];
 }
 
-// Simulated deploy: queued, then running, then succeeded
-function runView(run, at = Date.now()) {
-  const a = at - new Date(run.createdAt).getTime();
-  const status = a < QUEUE_MS ? 'queued' : a < QUEUE_MS + RUN_MS ? 'in_progress' : 'completed';
+// Simulated deploy: queued, then running, then succeeded. Shaped like `gh run list`.
+function runView(run) {
+  const age = Date.now() - new Date(run.createdAt).getTime();
+  const status = age < QUEUE_MS ? 'queued' : age < QUEUE_MS + RUN_MS ? 'in_progress' : 'completed';
   return {
     databaseId: run.id,
     status,
@@ -36,21 +41,15 @@ function runView(run, at = Date.now()) {
     headBranch: 'main',
     createdAt: run.createdAt,
     url: `#deploy-${run.env}`,
-    displayTitle: `Deploy ${run.env}`,
-    sha: run.sha,
+    displayTitle: runNameFor(run.env),
   };
 }
 
-async function mergeState(pr) {
-  // git merge-tree exits non-zero when the merge would conflict
-  try {
-    await exec('git', ['merge-tree', '--write-tree', `origin/${pr.base}`, `origin/${pr.head}`]);
-    return 'CLEAN';
-  } catch {
-    return 'DIRTY';
-  }
-}
+// git merge-tree exits non-zero when the merge would conflict
+const mergeState = (pr) => git(['merge-tree', '--write-tree', `origin/${pr.base}`, `origin/${pr.head}`])
+  .then(() => 'CLEAN', () => 'DIRTY');
 
+// Shaped like `gh pr view --json ...`
 async function toGh(pr) {
   return {
     number: pr.number,
@@ -61,7 +60,7 @@ async function toGh(pr) {
     isDraft: false,
     reviews: pr.reviews,
     statusCheckRollup: checksFor(pr),
-    url: `#pr-${pr.number}`,
+    url: prUrl(pr.number),
     updatedAt: pr.updatedAt,
     mergeStateStatus: await mergeState(pr),
     reviewDecision: '',
@@ -77,9 +76,11 @@ function openPr(store, number) {
 module.exports = {
   name: 'sim',
   reviewer: REVIEWER,
+  // Runs appear with their name straight away, unlike GitHub's queued runs
+  runsNamedOnDispatch: true,
   jira: require('./sim-jira'),
 
-  repoInfo: async () => ({ nameWithOwner: `sim/${path.basename(REPO_ROOT)}`, url: '#' }),
+  repoInfo: async () => ({ nameWithOwner: `${OWNER}/${path.basename(repoRoot())}`, url: '#' }),
 
   listOpenPrs: async () => Promise.all(load().prs.filter((p) => p.state === 'OPEN').map(toGh)),
 
@@ -87,7 +88,7 @@ module.exports = {
 
   findOpenPrs: async ({ head, base }) => load().prs
     .filter((p) => p.state === 'OPEN' && p.head === head && p.base === base)
-    .map((p) => ({ number: p.number, url: `#pr-${p.number}` })),
+    .map((p) => ({ number: p.number, url: prUrl(p.number) })),
 
   createPr: async ({ base, head, title, body }) => {
     const store = load();
@@ -95,45 +96,39 @@ module.exports = {
     const at = now();
     store.prs.push({ number, title, body, head, base, author: AUTHOR, reviews: [], state: 'OPEN', createdAt: at, updatedAt: at });
     save(store);
-    return `#pr-${number}`;
+    return prUrl(number);
   },
 
   // Approves as the simulated reviewer, never as the author
   approvePr: async (number) => {
     const store = load();
-    const pr = openPr(store, number);
-    pr.reviews.push({ author: { login: REVIEWER }, state: 'APPROVED', submittedAt: now() });
+    openPr(store, number).reviews.push({ author: { login: REVIEWER }, state: 'APPROVED', submittedAt: now() });
     save(store);
   },
 
-  // A real merge commit, pushed to the local origin
+  // A real merge commit, pushed to the local origin, with GitHub's message format
   mergePr: async (number) => {
     const store = load();
     const pr = openPr(store, number);
-    await exec('git', ['fetch', '-q', 'origin']);
-    await exec('git', ['checkout', '-q', '--detach', `origin/${pr.base}`]);
-    try {
-      await exec('git', ['merge', '--no-ff', '-q', '-m', `Merge pull request #${pr.number} from ${pr.head}\n\n${pr.title}`,
-        `origin/${pr.head}`]);
-    } catch {
-      await exec('git', ['merge', '--abort']).catch(() => {});
-      throw new Error(`Merge conflict: ${pr.head} into ${pr.base}`);
-    }
-    await exec('git', ['push', '-q', 'origin', `HEAD:refs/heads/${pr.base}`]);
+    await commitOnto(pr.base, pr.base, async () => {
+      try {
+        await git(['merge', '--no-ff', '-q', '-m', `Merge pull request #${pr.number} from ${OWNER}/${pr.head}\n\n${pr.title}`,
+          `origin/${pr.head}`]);
+      } catch {
+        await git(['merge', '--abort']).catch(() => {});
+        throw new Error(`Merge conflict: ${pr.head} into ${pr.base}`);
+      }
+    });
     pr.state = 'MERGED';
     pr.mergedAt = now();
     save(store);
   },
 
-  listRuns: async (workflow, limit) => load().runs.slice(0, limit).map((r) => runView(r)),
+  listRuns: async (workflow, limit) => load().runs.slice(0, limit).map(runView),
 
   dispatchDeploy: async ({ envId }) => {
     const store = load();
-    const sha = (await exec('git', ['rev-parse', '--short', `origin/${envId}`]).catch(() => '')).trim();
-    store.runs.unshift({ id: store.nextRun++, env: envId, sha, createdAt: now() });
+    store.runs.unshift({ id: store.nextRun++, env: envId, createdAt: now() });
     save(store);
   },
-
-  // Exposed for unit tests
-  _internal: { checksFor, runView, STORE },
 };

@@ -53,6 +53,8 @@ b, strong { font-weight: 650; }
 .center { text-align: center; }
 .mono { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grow { min-width: 0; }
+.final-stage { font-size: 10px; }
 
 /* Tracked uppercase label: the house voice */
 .label, .eyebrow, .env-tag, .chip, .btn, .matrix th, .tree-head, .kind, .stat-tile .k, .section-meta, .legend {
@@ -123,12 +125,12 @@ main {
 .head-tools { display: flex; align-items: center; gap: 10px; }
 
 /* Panel with the blue corner tick */
-.panel, .env, .pr, .table-wrap, .timeline, .tree, .empty {
+.env, .pr, .table-wrap, .timeline, .tree, .empty {
   position: relative;
   background: var(--panel);
   border: 1px solid var(--line);
 }
-.panel::before, .env::before, .table-wrap::before, .timeline::before, .tree::before {
+.env::before, .table-wrap::before, .timeline::before, .tree::before, .dialog-card::before {
   content: ""; position: absolute; left: -1px; top: -1px; width: 26px; height: 26px;
   border-top: 1px solid var(--blue); border-left: 1px solid var(--blue);
   pointer-events: none;
@@ -388,10 +390,6 @@ table.matrix { width: 100%; border-collapse: collapse; min-width: 820px; }
   position: relative; width: min(480px, 100%); background: var(--panel);
   border: 1px solid var(--line-2); padding: 24px; display: grid; gap: 14px;
   animation: pop .16s ease-out;
-}
-.dialog-card::before {
-  content: ""; position: absolute; left: -1px; top: -1px; width: 26px; height: 26px;
-  border-top: 1px solid var(--blue); border-left: 1px solid var(--blue);
 }
 .dialog-card h3 { font-size: 20px; font-weight: 700; }
 @keyframes pop { from { transform: translateY(6px); opacity: 0; } }

@@ -1,4 +1,4 @@
-const { exec } = require('./exec');
+const { git, lines, countCommits, isAncestor, fetchOrigin } = require('./git');
 const host = require('./host');
 const { summarizeChecks, summarizeReviews, mergeBlockers } = require('./gates');
 const { layoutGraph, placementState } = require('./topology');
@@ -24,6 +24,8 @@ const GRAPH_LIMIT = 200; // commits shown in the tree
 const HISTORY_PER_ENV = 15; // first-parent entries read per environment
 const REACH_LIMIT = 5000; // commits scanned when working out which env holds a commit
 
+// Is all of a branch's own work on this environment?
+const isOn = (branch, env) => branch.placement[env.id].state === 'on';
 
 let cache = null;
 let cachedAt = 0;
@@ -32,10 +34,6 @@ const TTL_MS = 15_000;
 function invalidate() {
   cache = null;
 }
-
-const git = (args) => exec('git', args);
-const lines = (out) => out.split('\n').filter(Boolean);
-const count = async (range, ...flags) => parseInt((await git(['rev-list', '--count', ...flags, range])).trim(), 10);
 
 async function listRemoteBranches() {
   const out = await git([
@@ -81,11 +79,9 @@ async function reachableSet(branch) {
 
 // What each environment (and main) contains, used to colour the tree
 async function reachability(present) {
-  const sets = {};
-  for (const name of [MAIN, ...ENVS.map((e) => e.branch)]) {
-    sets[name] = present.has(name) ? await reachableSet(name) : new Set();
-  }
-  return sets;
+  const names = [MAIN, ...ENVS.map((e) => e.branch)];
+  const sets = await Promise.all(names.map((n) => (present.has(n) ? reachableSet(n) : new Set())));
+  return Object.fromEntries(names.map((n, i) => [n, sets[i]]));
 }
 
 async function buildGraph(remote, reach, ticketByBranch) {
@@ -167,12 +163,16 @@ function shapePr(pr) {
 }
 
 // Each environment's own history: the first-parent chain is the sequence of things
-// that landed on it (merges, promotions, direct pushes).
-async function envHistory(env) {
+// that landed on it (merges, promotions, direct pushes). A merge is a promotion when the
+// commit it brought in already sat on the previous lane and isn't a feature branch tip;
+// that holds whatever the merge message says (GitHub's reads "from owner/branch").
+async function envHistory(env, { reach, featureTips }) {
+  const prev = ENVS[ENVS.findIndex((e) => e.id === env.id) - 1];
   const out = await git(['log', '--first-parent', `--max-count=${HISTORY_PER_ENV}`, LOG_FORMAT, `origin/${env.branch}`]);
   return parseLog(out).map((c) => {
     const pr = c.subject.match(/#(\d+)/);
-    const fromEnv = ENVS.find((e) => c.subject.includes(`from ${e.branch}`) || c.subject.startsWith(`Promote ${e.branch}`));
+    const brought = c.parents[1];
+    const promotion = Boolean(brought && prev && reach[prev.branch].has(brought) && !featureTips.has(brought));
     return {
       env: env.id,
       branch: env.branch,
@@ -184,7 +184,7 @@ async function envHistory(env) {
       parents: c.parents,
       merge: c.parents.length > 1,
       pr: pr ? Number(pr[1]) : null,
-      kind: fromEnv ? 'promotion' : c.parents.length > 1 ? 'merge' : 'commit',
+      kind: promotion ? 'promotion' : c.parents.length > 1 ? 'merge' : 'commit',
     };
   });
 }
@@ -195,7 +195,7 @@ async function simJiraBox(firstEnv, branches) {
   const tickets = (await host.jira.list())
     .map((t) => {
       const b = t.branch ? byName.get(t.branch) : null;
-      const onLane = b?.placement[firstEnv.id].state === 'on';
+      const onLane = Boolean(b && isOn(b, firstEnv));
       const ahead = b ? b.ahead : null;
       const step = jiraFlow.nextStep(t);
       return {
@@ -231,7 +231,7 @@ async function simJiraBox(firstEnv, branches) {
 // Real GitHub without a JIRA connection: tickets read from branch names
 function branchJiraBox(firstEnv, branches) {
   const tickets = branches
-    .filter((b) => b.placement[firstEnv.id].state !== 'on')
+    .filter((b) => !isOn(b, firstEnv))
     .map((b) => ({
       branch: b.name,
       ticket: b.ticket,
@@ -251,10 +251,33 @@ function branchJiraBox(firstEnv, branches) {
   };
 }
 
+// The environment log: newest entries across all lanes, each with the tickets it brought.
+// A merge's second parent is the tip of the branch it brought in: that branch's ticket.
+// A promotion carries every branch reachable from its second parent but not its first.
+const LOG_ENTRIES = 30;
+async function annotateHistory(entries, { featureBranches, ticketByBranch }) {
+  const branchByTip = new Map(featureBranches.map((b) => [b.sha, b.name]));
+  const newest = entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, LOG_ENTRIES);
+  return Promise.all(newest.map(async ({ parents, ...h }) => {
+    const mergedBranch = h.merge ? branchByTip.get(parents[1]) || null : null;
+    let tickets = [];
+    if (h.kind === 'promotion') {
+      const carried = await Promise.all(featureBranches.map(async (b) => (
+        (await isAncestor(b.sha, parents[1])) && !(await isAncestor(b.sha, parents[0])) ? b.name : null
+      )));
+      tickets = uniqueTickets(carried.filter(Boolean).map((n) => ticketByBranch.get(n)));
+    } else {
+      const t = (mergedBranch && ticketByBranch.get(mergedBranch)) || resolveTicket({ texts: [h.subject] });
+      if (t) tickets = [t];
+    }
+    return { ...h, mergedBranch, tickets };
+  }));
+}
+
 async function buildState() {
   const started = Date.now();
   refreshTicketResolver();
-  await git(['fetch', '--prune', 'origin']);
+  await fetchOrigin();
 
   const deployWorkflows = [...new Set(ENVS.map((e) => e.deploy?.workflow).filter(Boolean))];
   const [remote, openPrs, repoInfo, deployRuns] = await Promise.all([
@@ -278,7 +301,7 @@ async function buildState() {
     const placement = {};
     for (const env of ENVS) {
       if (!present.has(env.branch)) { placement[env.id] = { state: 'off', missing: ahead }; continue; }
-      const missing = await count(`origin/${env.branch}..origin/${b.name}`);
+      const missing = await countCommits(`origin/${env.branch}..origin/${b.name}`);
       placement[env.id] = { state: placementState(missing, ahead), missing };
     }
     const envs = ENVS.filter((e) => placement[e.id].state === 'on').map((e) => e.id);
@@ -300,23 +323,27 @@ async function buildState() {
   }));
   branches.sort((a, b) => (a.date < b.date ? 1 : -1));
   const ticketByBranch = new Map(branches.filter((b) => b.ticket).map((b) => [b.name, b.ticket]));
-  const branchByTip = new Map(featureBranches.map((b) => [b.sha, b.name]));
   const ticketsWhere = (pred) => uniqueTickets(branches.filter(pred).map((b) => b.ticket));
 
   // Environments, with history and what the next promotion would carry
-  const histories = Object.fromEntries(await Promise.all(existingEnvs.map(async (e) => [e.id, await envHistory(e)])));
+  const featureTips = new Set(featureBranches.map((b) => b.sha));
+  const histories = Object.fromEntries(await Promise.all(
+    existingEnvs.map(async (e) => [e.id, await envHistory(e, { reach, featureTips })]),
+  ));
+  const remoteByName = new Map(remote.map((b) => [b.name, b]));
   const environments = [];
   for (let i = 0; i < ENVS.length; i++) {
     const env = ENVS[i];
     const next = ENVS[i + 1];
-    const head = remote.find((b) => b.name === env.branch);
+    const head = remoteByName.get(env.branch);
     const history = histories[env.id] || [];
     let pendingPromotion = null;
     if (next && head && present.has(next.branch)) {
       const range = `origin/${next.branch}..origin/${env.branch}`;
       const commits = parseLog(await git(['log', '--no-merges', '--max-count=30', LOG_FORMAT, range]));
-      const [total, changes] = await Promise.all([count(range), count(range, '--no-merges')]);
+      const [total, changes] = await Promise.all([countCommits(range), countCommits(range, '--no-merges')]);
       const pr = pullRequests.find((p) => p.head === env.branch && p.base === next.branch) || null;
+      const carried = branches.filter((b) => isOn(b, env) && !isOn(b, next));
       pendingPromotion = {
         to: next.branch,
         toName: next.name,
@@ -324,10 +351,8 @@ async function buildState() {
         changes, // commits excluding merges: the actual work
         shown: commits.length,
         commits: commits.map((c) => ({ short: c.short, subject: c.subject, author: c.author, date: c.date })),
-        branches: branches
-          .filter((b) => b.placement[env.id].state === 'on' && b.placement[next.id].state !== 'on')
-          .map((b) => b.name),
-        tickets: ticketsWhere((b) => b.placement[env.id].state === 'on' && b.placement[next.id].state !== 'on'),
+        branches: carried.map((b) => b.name),
+        tickets: uniqueTickets(carried.map((b) => b.ticket)),
         pr,
       };
     }
@@ -337,7 +362,7 @@ async function buildState() {
       branch: env.branch,
       exists: Boolean(head),
       head: head ? { sha: head.short, subject: head.subject, author: head.author, date: head.date } : null,
-      aheadOfMain: head ? await count(`origin/${MAIN}..origin/${env.branch}`) : 0,
+      aheadOfMain: head ? await countCommits(`origin/${MAIN}..origin/${env.branch}`) : 0,
       deploy: env.deploy ? {
         workflow: env.deploy.workflow,
         confirm: Boolean(env.confirmDeploy),
@@ -345,9 +370,9 @@ async function buildState() {
         error: deployRuns.error,
       } : null,
       lastChange: history[0] || null,
-      branchesHere: branches.filter((b) => b.placement[env.id].state === 'on').length,
+      branchesHere: branches.filter((b) => isOn(b, env)).length,
       partialHere: branches.filter((b) => b.placement[env.id].state === 'partial').length,
-      ticketsHere: ticketsWhere((b) => b.placement[env.id].state === 'on'),
+      ticketsHere: ticketsWhere((b) => isOn(b, env)),
       pendingPromotion,
     });
   }
@@ -358,31 +383,11 @@ async function buildState() {
     ? await simJiraBox(firstEnv, branches)
     : branchJiraBox(firstEnv, branches);
 
-  // A merge's second parent is the tip of the branch it brought in: that branch's ticket.
-  // A promotion carries every branch reachable from its second parent but not its first.
-  const isAncestor = (a, b) => git(['merge-base', '--is-ancestor', a, b]).then(() => true, () => false);
-  const history = await Promise.all(Object.values(histories).flat()
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-    .slice(0, 30)
-    .map(async ({ parents, ...h }) => {
-      const mergedBranch = h.merge ? branchByTip.get(parents[1]) || null : null;
-      let tickets = [];
-      if (h.kind === 'promotion' && h.merge) {
-        const carried = await Promise.all(featureBranches.map(async (b) => (
-          (await isAncestor(b.sha, parents[1])) && !(await isAncestor(b.sha, parents[0])) ? b.name : null
-        )));
-        tickets = uniqueTickets(carried.filter(Boolean).map((n) => ticketByBranch.get(n)));
-      } else {
-        const t = (mergedBranch && ticketByBranch.get(mergedBranch)) || resolveTicket({ texts: [h.subject] });
-        if (t) tickets = [t];
-      }
-      return { ...h, mergedBranch, tickets };
-    }));
+  const history = await annotateHistory(Object.values(histories).flat(), { featureBranches, ticketByBranch });
 
   const graph = await buildGraph(remote, reach, ticketByBranch);
   const lastEnv = ENVS[ENVS.length - 1];
-  const inFlight = ticketsWhere((b) => b.placement[lastEnv.id].state !== 'on');
-  const live = ticketsWhere((b) => b.placement[lastEnv.id].state === 'on');
+  const inFlight = ticketsWhere((b) => !isOn(b, lastEnv));
   const waitingForLast = environments[environments.length - 2]?.pendingPromotion?.changes || 0;
 
   return {
@@ -396,19 +401,16 @@ async function buildState() {
       unmerged: branches.filter((b) => b.stage === 'unmerged').length,
       openPrs: pullRequests.length,
       mergeable: pullRequests.filter((p) => p.canMerge).length,
-      graphCommits: graph.commits.length,
       ticketsInFlight: new Set([
         ...inFlight.map((t) => t.key),
         ...(jiraBox.mode === 'workflow' ? jiraBox.tickets.map((t) => t.key) : []),
       ]).size,
-      ticketsLive: live.length,
       jiraInFlight: jiraBox.count,
       waitingForLast,
       placeholderTickets: branches.filter((b) => b.ticket?.placeholder).length,
     },
     lastEnv: { id: lastEnv.id, branch: lastEnv.branch },
     jiraBox,
-    jira: { linked: Boolean(config.jira?.baseUrl) },
     config: {
       mainBranch: MAIN,
       requiredApprovals: config.requiredApprovals,
