@@ -49,3 +49,5 @@ Set `PORT` to override the port. The server binds to `127.0.0.1` only.
 Nothing is stored locally. State is rebuilt from `git` (remote refs, `branch --merged`,
 `rev-list` counts) and `gh` (open PRs, reviews, checks, recent merges). The board caches
 for 15 seconds; **Refresh** forces a re-fetch, and the page re-polls every 30 seconds.
+
+Smoke test entry for the deploy board flow.
