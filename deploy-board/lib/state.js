@@ -285,18 +285,26 @@ async function buildState() {
     });
   }
 
-  // Everything not yet fully on the first lane: the entry point into the pipeline
+  // Tickets in flight that are not yet fully on the first lane: the JIRA box before tst
   const firstEnv = ENVS[0];
-  environments[0].waiting = branches
+  const jiraTickets = branches
     .filter((b) => b.placement[firstEnv.id].state !== 'on')
     .map((b) => ({
-      name: b.name,
+      branch: b.name,
       ticket: b.ticket,
       ahead: b.ahead,
       partial: b.placement[firstEnv.id].state === 'partial',
       missing: b.placement[firstEnv.id].missing,
+      stage: b.pr ? 'pr' : 'branch',
       pr: b.pr,
-    }));
+    }))
+    .sort((a, b) => (a.stage === b.stage ? 0 : a.stage === 'pr' ? -1 : 1));
+  const jiraBox = {
+    lane: { id: firstEnv.id, branch: firstEnv.branch },
+    count: jiraTickets.length,
+    withPr: jiraTickets.filter((t) => t.stage === 'pr').length,
+    tickets: jiraTickets,
+  };
 
   // A merge's second parent is the tip of the branch it brought in: that branch's ticket.
   // A promotion carries every branch reachable from its second parent but not its first.
@@ -338,11 +346,12 @@ async function buildState() {
       graphCommits: graph.commits.length,
       ticketsInFlight: inFlight.length,
       ticketsLive: live.length,
-      waitingForFirst: environments[0].waiting.length,
+      jiraInFlight: jiraBox.count,
       waitingForLast,
       placeholderTickets: branches.filter((b) => b.ticket?.placeholder).length,
     },
     lastEnv: { id: lastEnv.id, branch: lastEnv.branch },
+    jiraBox,
     jira: { linked: Boolean(config.jira?.baseUrl) },
     config: {
       mainBranch: MAIN,
