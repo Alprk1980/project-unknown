@@ -146,7 +146,7 @@ async function jiraRaise({ type, summary }) {
   if (reasons.length) throw new ActionError(400, reasons[0], { blockers: reasons });
   const ticket = await jira.raise({ type, summary });
   invalidate();
-  return { ok: true, message: `Raised ${ticket.key}: ${ticket.summary}` };
+  return { ok: true, message: `Raised ${ticket.key}: ${ticket.summary}`, key: ticket.key };
 }
 
 async function jiraAdvance(key, { to } = {}) {
